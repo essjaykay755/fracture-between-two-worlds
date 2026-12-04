@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><title>FRACTURE — Between Two Worlds</title>
+<style>
+:root{color-scheme:dark;--warm:#e7cc99;--cool:#a3d8de;--paper:#f5eddf;--sub:#c7c3b9;--edge:#f6e7c438;--phase:var(--cool);font-family:Arial,sans-serif}
+*{box-sizing:border-box} html,body{height:100%;width:100%;margin:0;background:#101217;color:var(--paper);overflow:hidden}button,select,input{font:inherit}button{cursor:pointer;color:var(--paper);background:#0e1117d9;border:1px solid var(--edge);border-radius:0}button[disabled]{cursor:not-allowed;opacity:.36}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--phase);outline-offset:3px}button:not([disabled]):hover{background:#252a32;border-color:var(--phase)}[hidden]{display:none!important}
+#screen{position:fixed;inset:0;overflow:hidden;background:#111418;isolation:isolate}canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}#edgeFog{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#070b13b0,transparent 22%,transparent 73%,#090b12ab);z-index:1}
+.overlay{position:absolute;inset:0;z-index:4} .frame{position:absolute;inset:26px;border:1px solid #f5e3bd29;pointer-events:none}.frame:before,.frame:after{content:"";position:absolute;width:24px;height:24px;border-color:#f5e3bd7d}.frame:before{top:-1px;left:-1px;border-top:1px solid;border-left:1px solid}.frame:after{bottom:-1px;right:-1px;border-bottom:1px solid;border-right:1px solid}
+#title{background:radial-gradient(ellipse at 24% 50%,#0a0d15c2 0,transparent 60%),linear-gradient(90deg,#0b0d16e8 0,#0b0d16a4 38%,transparent 80%),linear-gradient(0deg,#0a0d15a5,transparent 31%)}
+.titleInner{position:absolute;top:50%;left:max(7vw,42px);transform:translateY(-44%);width:min(720px,81vw);padding-right:4vw}.eyebrow,.mono{font-weight:650;text-transform:uppercase;letter-spacing:.23em;font-size:10px}
+.eyebrow{display:flex;align-items:center;gap:12px;color:#d4ba8b}.eyebrow:before{content:"";width:28px;height:1px;background:#b49164}
+h1{font-family:Georgia,serif;font-weight:400;font-size:clamp(54px,9.15vw,148px);width:max-content;max-width:94vw;letter-spacing:.050em;line-height:.84;margin:.20em 0 .22em;text-shadow:0 7px 38px #090a10ba;background:linear-gradient(115deg,#fff6e0 13%,#ebd1a9 50%,#a8bcc7 93%);background-clip:text;color:transparent}
+#title h2{margin:0;color:#dbe1db;font-size:clamp(12px,2vw,24px);font-family:Georgia,serif;font-weight:400;letter-spacing:.29em;text-transform:uppercase} #title p{margin:25px 0 28px;color:#e4d6be;font-family:Georgia,serif;font-style:italic;font-size:16px}
+.menuButtons{display:flex;flex-wrap:wrap;gap:8px}.menuButtons button{font-size:10px;letter-spacing:.16em;text-transform:uppercase;padding:12px 16px;min-height:42px}
+.menuButtons .primary{background:#e2c28f;color:#211a1a;border-color:#f5d9a9;font-weight:700}.menuButtons .primary:hover{background:#f5dfb1;color:#181924}
+.titleCorner{position:absolute;bottom:41px;right:45px;text-align:right;color:#ded2ba}.titleCorner .mono{font-size:9px;line-height:2}.titleCorner i{height:1px;display:block;background:#fde6ba58;width:110px;margin:0 0 10px auto}
+#hud{z-index:2;position:absolute;inset:0;pointer-events:none}#hud>*{position:absolute}#health{top:27px;left:32px;display:flex;gap:7px;align-items:center;padding:8px 7px}.hp{height:10px;width:10px;outline:1px solid #e5c99b8b;transform:rotate(45deg);background:#181b24}.hp.on{background:#e8cd96;box-shadow:0 0 13px #e6ad5480}#hpNote{font-size:9px;letter-spacing:.21em;color:#e0ccb2;margin-left:9px}
+#phase{top:24px;left:50%;transform:translateX(-50%);white-space:nowrap;text-align:center;color:var(--phase);filter:drop-shadow(0 2px 6px #000)}#phaseMark{color:var(--phase);font-size:14px;display:inline-block;margin-right:8px}#phase tiny{display:block;color:#eee8df;font-size:9px;margin-top:5px;letter-spacing:.18em;text-transform:uppercase}
+#menuHUD{right:26px;top:26px;display:flex;gap:7px;pointer-events:auto}#menuHUD button{font-size:10px;letter-spacing:.12em;padding:7px 9px}
+#arrival{top:18%;width:100%;text-align:center;opacity:0;transform:translateY(9px);transition:opacity .65s,transform .65s;text-shadow:0 3px 15px #050710}#arrival.show{opacity:1;transform:none}#arrival small{color:var(--phase)}#arrival strong{display:block;font-family:Georgia,serif;font-weight:400;color:#fff2da;font-size:clamp(24px,4.5vw,55px);margin-top:8px}
+#message{bottom:63px;left:50%;transform:translateX(-50%);width:min(560px,90%);text-align:center;background:linear-gradient(90deg,transparent,#0b101ae3 16%,#0b101ae3 84%,transparent);padding:14px 25px 16px;border-top:1px solid #e4cf9830}#message strong{display:block;color:#efdcb7;font-family:Georgia,serif;font-weight:400;letter-spacing:.028em;font-size:21px;margin-bottom:5px}#message span{font-size:12px;color:#eee6d8;line-height:1.55}
+#hint{white-space:nowrap;transform:translate(-50%,-50%);border:1px solid #d3e2d364;background:#121720e9;color:#f4eddf;padding:6px 8px;font-size:10px;box-shadow:0 5px 20px #111a}kbd{font-family:monospace;font-size:inherit;border:1px solid #f5edcc40;padding:2px 4px;color:var(--phase);margin-right:4px}
+#strip{left:26px;bottom:17px;right:24px;display:flex;gap:16px;align-items:center;color:#e1ddcf;font-size:10px;letter-spacing:.075em;text-shadow:0 1px 4px #000;flex-wrap:wrap}#strip span:last-child{margin-left:auto;color:var(--phase)}#status{bottom:39px;right:25px;color:var(--phase);font-size:10px;background:#151927b0;padding:6px 10px}
+#boss{width:min(400px,62vw);left:50%;top:73px;transform:translateX(-50%);background:#151823ce;text-align:center;padding:7px 11px 9px}#boss .mono{font-size:9px;letter-spacing:.16em;color:#f0d4aa}#boss em{display:block;height:4px;background:#6a5059;margin-top:7px}#boss i{display:block;height:100%;transform-origin:left;background:#e0ad8c}
+.shade{display:grid;place-items:center;background:#0b0e18b5;backdrop-filter:blur(4px)}.panel{background:#11141aef;box-shadow:0 20px 120px #03050a9c;border:1px solid #e3c38b58;padding:24px 29px;width:min(580px,94vw);max-height:90vh;overflow:auto}.panel .eyebrow{font-size:10px}.panel h2{margin:9px 0 13px;font:normal 38px/1.1 Georgia,serif;color:#f4e2c0}.panel p{margin:0 0 16px;font-size:13px;line-height:1.55;color:#e0d8cd}.panel .menuButtons{margin-top:19px}
+#mapPanel{width:min(820px,94vw)}#mapGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:12px}#mapGrid section{min-width:0;display:flex;flex-direction:column;gap:6px;background:#151923;border-top:1px solid #a49a8248;padding:13px 9px}#mapGrid header{margin-bottom:8px;color:#ddbc8e;font:normal 14px Georgia,serif}#mapGrid .cell{border:1px solid #c5b69330;background:#1b202a;padding:8px 6px;white-space:normal;line-height:1.35;font-size:10px;color:#d5d0c8}#mapGrid .cell[data-live="1"]{border-color:var(--phase);color:#fff7dc;background:#2a2e38}#mapGrid .cell[data-seen="0"]{opacity:.45}#mapGrid .cell em{font-style:normal;display:block;color:var(--phase);font-size:10px;margin:2px 0 0}#mapMode button[aria-pressed=true]{border-color:var(--phase);color:var(--phase)}#mapMode{display:flex;gap:8px}#mapMode button{padding:6px 9px;font-size:10px;letter-spacing:.08em}
+.settings>label{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:12px 0;border-bottom:1px solid #eacb8e24;font-size:13px;color:#f3eadb}.settings input{accent-color:#dabb82}.settings select{background:#181d25;border:1px solid var(--edge);padding:5px;color:var(--paper)}
+#touch{position:absolute;inset:auto 10px max(30px,env(safe-area-inset-bottom));z-index:3;display:none;justify-content:space-between;align-items:end;pointer-events:none}#touch>div{display:flex;flex-wrap:wrap;max-width:53%;gap:4px;pointer-events:auto}#touch button{touch-action:none;min-width:45px;height:40px;opacity:.84;font-size:11px}#fatal{position:absolute;inset:0;z-index:9;display:grid;place-items:center;background:#141821;text-align:center;padding:2em}#fatal p{max-width:42em}#effect{position:absolute;inset:0;pointer-events:none;z-index:3;box-shadow:inset 0 0 0 transparent}
+@media(pointer:coarse){#touch{display:flex}#strip{display:none}#message{bottom:103px}#hpNote{display:none}}
+@media(max-width:610px){.frame{inset:11px}.titleInner{left:23px;width:calc(100% - 40px)}#title h1{font-size:clamp(36px,11.5vw,68px)}#title p{margin:16px 0 21px}.titleCorner{right:20px;bottom:21px}.panel{padding:18px}#mapGrid{grid-template-columns:repeat(2,minmax(0,1fr))}#phase{top:51px}#health{left:13px;top:14px}#menuHUD{right:12px;top:13px}#strip{left:15px;bottom:11px;gap:9px;font-size:9px}#boss{top:96px}}
+@media(prefers-reduced-motion:reduce){#arrival{transition:none}} 
+#title .titleSeal{position:absolute;right:8%;top:14%;width:28px;height:28px;border:1px solid #e2cfb46b;transform:rotate(45deg);box-shadow:0 0 25px #9fbdc02b}#title .titleSeal:after{content:"";position:absolute;inset:6px;border:1px solid #e2cfb479}.unstaged{color:#d5c0a8} @media(max-width:500px){#title .titleSeal{display:none}}
+
+#mapDiagram{width:100%;overflow-x:auto;position:relative;margin:12px 0 3px;border:1px solid #d0ab6740;background:repeating-linear-gradient(0deg,transparent 0,transparent 23px,#d0ab6710 24px),repeating-linear-gradient(90deg,#111820 0,#111820 23px,#b9ac8410 24px)}
+#mapDiagram svg{width:100%;height:auto;display:block;min-width:620px}
+#mapDiagram .links{fill:none;stroke:#cdbb8859;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#mapDiagram .links.off{stroke-dasharray:3 6;stroke:#929b983f}
+#mapDiagram .links.loop{stroke:#89c1bd86;stroke-dasharray:5 5}
+#mapDiagram .dot{stroke:#8b816b;fill:#1b2730;stroke-width:1.5}
+#mapDiagram .dot.seen{stroke:#d5c090;fill:#5a513d}
+#mapDiagram .dot.live{stroke:#f8e4b5;fill:#f8e4b5;filter:drop-shadow(0 0 5px #eacc89)}
+#mapDiagram .dot.hollow{fill:#416870;stroke:#a6c8d0}
+#mapDiagram .label{fill:#e7e0cf;font-size:11px;letter-spacing:.035em;text-anchor:middle}
+#mapDiagram .label.unseen{fill:#777e7c}
+#mapDiagram .epoch{fill:#c9b486;letter-spacing:.16em;font-size:8px;text-anchor:middle}
+#mapDiagram .readout{fill:#a9c6c9;font-size:9px;letter-spacing:.06em;text-anchor:middle}
+#mapDiagram .present{fill:none;stroke:#d6c19d;stroke-opacity:.37}
+#mapMode .layout{margin-left:auto}
+
+.titleRule{display:flex;align-items:center;gap:7px;width:146px;margin:0 0 20px;color:#dbc39b}
+.titleRule b{height:1px;background:linear-gradient(90deg,#e4c99860,#ebd19f);width:55px;display:block}
+.titleRule b:last-child{background:linear-gradient(90deg,#ebd19f,#e4c99820)}
+.titleRule i{width:7px;height:7px;border:1px solid #ecd6a1;transform:rotate(45deg)}
+#phase{top:21px;padding:6px 15px 7px;min-width:169px;border:1px solid #f1d9aa24;background:#10151fab}
+#phase .mono{font-size:11px;letter-spacing:.17em}
+#phase tiny{font-size:9px;letter-spacing:.12em}
+#journeyMark{top:66px;left:33px;max-width:min(252px,23vw);padding:10px 12px 11px 12px;background:linear-gradient(90deg,#111822da,#1118226b);border-left:1px solid var(--phase)}
+#journeyMark b{display:block;padding-bottom:5px;color:var(--phase);font-size:9px;font-weight:600}
+#journeyMark strong{display:block;color:#fff1d6;font:normal 16px Georgia,serif;line-height:1.15}
+#journeyMark small{display:block;color:#e2ded2;font-size:11px;line-height:1.35;padding-top:5px}
+#boss{top:83px;border:1px solid #e6d9b632;box-shadow:0 7px 22px #080a124e}
+#bossPattern{display:block;font-size:11px;color:#e4ced1;padding-top:6px}
+#bossPattern[data-open="1"]{color:#bff3de}
+#boss em{background:#714d50}
+#phaseReadiness{right:28px;top:82px;color:#f2b1ae;background:#171624ed;border:1px solid #c68f9140;padding:9px 11px}
+#phaseReadiness[data-safe="1"]{color:#cbf4df;border-color:#96d5b84f}
+#message strong{font-size:22px}
+#message span{font-size:13px}
+#strip{font-size:11px}
+#hint{font-size:11px}
+#mapDiagram .label{font-size:11.7px}
+#mapDiagram .epoch{letter-spacing:.12em;font-size:9px}
+#mapDiagram svg{min-width:650px}
+#mapGrid .cell{font-size:11px}
+#fullBtn{font-size:14px;line-height:.8}
+@media(max-width:900px){
+ #journeyMark{top:65px;left:16px;max-width:24vw}
+ #journeyMark small{display:none}
+ #strip{gap:10px}
+ #phaseReadiness{top:57px;right:16px}
+}
+@media(max-width:610px){
+ #journeyMark{top:53px;left:14px;padding:7px 8px;max-width:24vw}
+ #journeyMark b{display:none}
+ #journeyMark strong{font-size:12px}
+ #phase{top:47px;min-width:109px;padding:4px 7px}
+ #phase tiny{font-size:8px}
+ #boss{top:92px}
+ #phaseReadiness{top:53px;right:10px;padding:5px}
+ #strip{gap:8px;font-size:9px}
+}
+@media(max-height:450px){
+ .titleInner{transform:translateY(-48%)}
+ #title p{margin:10px 0 12px}
+ .titleRule{margin-bottom:10px}
+ #title h1{font-size:clamp(40px,10.1vw,86px)}
+ #message{bottom:40px;padding:6px 14px 7px}
+ #message strong{font-size:17px}
+ #message span{font-size:11px}
+ #arrival strong{font-size:25px}
+ #boss{top:68px}
+}
+@media(max-height:450px) and (pointer:coarse){#message{bottom:74px}}
+</style></head>
+<body><main id="screen" aria-label="FRACTURE game">
+<canvas id="gl" aria-label="Side-view game world"></canvas><div id="edgeFog"></div>
+<div id="title" class="overlay"><div class="frame"></div><div class="titleSeal" aria-hidden="true"></div><div class="titleInner"><div class="eyebrow">Aetheris · Meridian Archive</div><h1>FRACTURE</h1><h2>Between Two Worlds</h2><p>One world flourished. One world fell. You exist between them.</p><div class="titleRule" aria-hidden="true"><b></b><i></i><b></b></div><div class="menuButtons"><button class="primary" id="newBtn">Begin journey</button><button id="contBtn" disabled>Continue</button><button id="controlsBtn">Controls</button><button id="titleSettings">Settings</button></div></div><div class="titleCorner"><i></i><div class="mono">Aetheris · Meridian Edition<br>Sound awakens on input</div></div></div>
+<div id="hud" hidden><div id="health" aria-label="Health"></div><aside id="journeyMark" aria-label="Current objective"><b class="mono">Meridian log</b><strong></strong><small></small></aside><div id="phase"><span id="phaseMark">◇</span><span id="phaseName" class="mono">THE HOLLOW</span><tiny id="phaseRoom"></tiny></div><div id="menuHUD"><button id="fullBtn" aria-label="Fullscreen">⛶</button><button id="mapBtn" aria-label="Map">M · Map</button><button id="pauseBtn" aria-label="Pause">Ⅱ</button></div><div id="arrival"><small class="mono" id="chapter"></small><strong id="roomTitle"></strong></div><div id="message" role="status" aria-live="polite" hidden><strong></strong><span></span></div><div id="hint" hidden></div><div id="strip"></div><div id="status" hidden></div><div id="phaseReadiness" class="mono" hidden></div><div id="boss" hidden><span class="mono" id="bossName"></span><em><i id="bossHP"></i></em><span id="bossPattern"></span></div></div>
+<div id="touch" hidden><div><button data-k="left">◀</button><button data-k="right">▶</button><button data-k="jump">Jump</button></div><div><button data-k="shift">Shift</button><button data-k="interact">Use</button><button data-k="attack">Blade</button><button data-k="echo">Echo</button><button data-k="dash">Dash</button><button data-k="anchor">Hold</button><button data-k="converge">Join</button></div></div><div id="effect"></div>
+<div id="menu" class="overlay shade" hidden><div id="panel" class="panel"></div></div><div id="fatal" hidden></div>
+</main>
+<!--FRACTURE_SCRIPTS-->
+</body></html>
