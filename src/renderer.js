@@ -1,7 +1,7 @@
 /* FRACTURE / untextured, instanced native WebGL2 renderer. All resources generated here. */
 (() => {
 'use strict';
-const PI=Math.PI,TAU=PI*2, clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const PI=Math.PI,TAU=PI*2, VIEW_NEAR=1.0, VIEW_FAR=160., clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const add=(a,b)=>a.map((x,i)=>x+b[i]), sub=(a,b)=>a.map((x,i)=>x-b[i]), dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const nrm=a=>{const l=Math.hypot(...a)||1;return a.map(x=>x/l)}, cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 function matmul(a,b){const c=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++)c[i*4+j]=a[j]*b[i*4]+a[j+4]*b[i*4+1]+a[j+8]*b[i*4+2]+a[j+12]*b[i*4+3];return c}
@@ -241,7 +241,7 @@ void main(){
 }`;
 const postF=`#version 300 es
 precision highp float;`+rayCode+`
-uniform sampler2D u_tex,u_depth;uniform vec2 u_px;
+uniform sampler2D u_tex,u_depth;uniform vec2 u_px,u_depthRange;
 uniform vec4 u_wave;uniform vec3 u_radii;uniform vec2 u_waveShear;uniform float u_t,u_rim,u_phase,u_quality,u_theme,u_hasSh;
 precision highp sampler2DShadow;uniform sampler2DShadow u_lightAtlas;uniform mat4 u_lightVP;
 out vec4 outc;
@@ -249,7 +249,7 @@ float H(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 vec3 highlights(vec2 uv){vec3 c=texture(u_tex,uv).rgb;return max(c-.73,0.);}
 vec3 waveSpace(vec3 p){p.x-=dot(p.yz,u_waveShear);return p/u_radii;}
 float lumin(vec3 c){return dot(c,vec3(.213,.715,.072));}
-float linearEye(float d){return 48./(160.15-(d*2.-1.)*159.85);}
+float linearEye(float d){float n=u_depthRange.x,f=u_depthRange.y;return 2.*n*f/(f+n-(d*2.-1.)*(f-n));}
 vec3 aa(vec3 c){
  float a=lumin(c);
  float n=lumin(texture(u_tex,v_uv+vec2(0.,u_px.y)).rgb),s=lumin(texture(u_tex,v_uv-vec2(0.,u_px.y)).rgb);
@@ -277,8 +277,8 @@ void main(){
   b+=.42*(highlights(v_uv+p*1.6)+highlights(v_uv-p*1.6)+highlights(v_uv+vec2(p.x,-p.y)*1.6)+highlights(v_uv+vec2(-p.x,p.y)*1.6));
   c+=b*.085;
   vec3 r=ray(v_uv);
-  float depth=texture(u_depth,v_uv).r,near=.15,far=160.;
-  float eyeD=2.*near*far/(far+near-(depth*2.-1.)*(far-near));
+  float depth=texture(u_depth,v_uv).r;
+  float eyeD=linearEye(depth);
   float tr=min(40.,eyeD/max(.07,dot(r,-u_rz)));
   if(u_theme<3.7&&u_rim<.1){
    float v=shafts(u_eye+r*tr*.49)+shafts(u_eye+r*tr*.65)+shafts(u_eye+r*tr*.80)+shafts(u_eye+r*tr*.93);
@@ -299,8 +299,7 @@ void main(){
   float a=dot(d,d),b=dot(o,d),z=dot(o,o)-u_wave.w*u_wave.w,k=b*b-a*z;
   if(k>0.){
    float h=sqrt(k),t=(-b-h)/a;if(t<0.)t=(-b+h)/a;
-   float n=.15,f=160.,depth=texture(u_depth,v_uv).r;
-   float sceneDepth=2.*n*f/(f+n-(depth*2.-1.)*(f-n));
+   float depth=texture(u_depth,v_uv).r,sceneDepth=linearEye(depth);
    if(t>0.&&t*dot(r,-u_rz)<sceneDepth+.12){
     vec3 p=o+d*t;
     vec3 shaping=p/u_radii;
@@ -473,7 +472,7 @@ class FractureRenderer{
   const focus3=[focus[0]??cam.x,focus[1]??cam.y,focus[2]??0];
   let tx=Number(cam.x)||0, ty=Number(cam.y)||0, pitch=cam.pitch??0, zoom=cam.zoom??1;
   const ratio=this.w/this.height, fov=38*PI/180,B=Math.tan(fov/2),A=B*ratio;
-  const eye=[tx+2.2,ty+2.58+pitch,20/zoom],target=[tx,ty,0],v=view(eye,target),vp=matmul(perspective(fov,ratio,.15,160),v.m);
+  const eye=[tx+2.2,ty+2.58+pitch,20/zoom],target=[tx,ty,0],v=view(eye,target),vp=matmul(perspective(fov,ratio,VIEW_NEAR,VIEW_FAR),v.m);
   this.vp=vp;
   let showOther=!!(other&&(wave||echo)), wave4=[0,0,0,0], radii=[1,1,1.17], shear=[0,0], rim=0,clip0=0,crest=1;
   if(showOther){
@@ -526,7 +525,7 @@ class FractureRenderer{
   g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,this.sceneTex);this._i(this.post,'u_tex',0);
   g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,this.sceneDepth);this._i(this.post,'u_depth',1);
   g.activeTexture(g.TEXTURE2);g.bindTexture(g.TEXTURE_2D,this.shTex);this._i(this.post,'u_lightAtlas',2);this._mat(this.post,'u_lightVP',svp);this._f(this.post,'u_hasSh',shadows?1:0);this._f(this.post,'u_theme',theme);
-  this._v2(this.post,'u_px',1/this.w,1/this.height);this._v4(this.post,'u_wave',wave4);this._v3(this.post,'u_radii',radii);this._v2(this.post,'u_waveShear',shear[0],shear[1]);
+  this._v2(this.post,'u_px',1/this.w,1/this.height);this._v2(this.post,'u_depthRange',VIEW_NEAR,VIEW_FAR);this._v4(this.post,'u_wave',wave4);this._v3(this.post,'u_radii',radii);this._v2(this.post,'u_waveShear',shear[0],shear[1]);
   this._f(this.post,'u_t',t);this._f(this.post,'u_rim',rim);this._f(this.post,'u_phase',phase);this._f(this.post,'u_quality',quality==='low'?0:1);
   g.drawArrays(g.TRIANGLES,0,3);this.stats.draws++;this.frame++;
  }

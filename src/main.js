@@ -228,13 +228,22 @@ function animateArt(list,t,phase){
  return list;
 }
 const lerp=(a,b,t)=>a+(b-a)*t;
+const FR_MOTION_BLEND=['gait','stride','lean','turn','land','takeoff','skid','impact','travel','ax','launch','supportVX','supportVY'];
 function frame(t, keys=liveKeys, blend=1){
  const title=g.mode==='title';const r=g.room;
- const tt=title?t:g.time;const fx=!prefs.motion;
- let cam=g.cam,wave=null,phase=g.phase,drawP=g.p;
+ let tt=title?t:g.time;const fx=!prefs.motion;
+ let cam=g.cam,wave=null,phase=g.phase,drawP={...g.p,visualKey:g.generation};
  if(!title&&prevPose?.gen===g.generation&&blend<1){
    const old=prevPose.p,p=g.p,oldC=prevPose.cam;
-   drawP={...p,x:lerp(old.x,p.x,blend),y:lerp(old.y,p.y,blend),walk:lerp(old.walk,p.walk,blend)};
+   // Render the avatar's inputs on the same interpolated clock as its body
+   // and camera. Collision, buttons and phase decisions still use the tick.
+   tt=lerp(prevPose.time,g.time,blend);
+   drawP={...drawP,x:lerp(old.x,p.x,blend),y:lerp(old.y,p.y,blend),vx:lerp(old.vx,p.vx,blend),vy:lerp(old.vy,p.vy,blend),walk:lerp(old.walk,p.walk,blend)};
+   if(old.motion&&p.motion){
+    drawP.motion={...p.motion};
+    for(const key of FR_MOTION_BLEND)if(Number.isFinite(old.motion[key])&&Number.isFinite(p.motion[key]))
+     drawP.motion[key]=lerp(old.motion[key],p.motion[key],blend);
+   }
    cam={...g.cam,x:lerp(oldC.x,g.cam.x,blend),y:lerp(oldC.y,g.cam.y,blend),zoom:lerp(oldC.zoom??1,g.cam.zoom??1,blend)};
  }
  let focus=[drawP.x,drawP.y+.8,0];
@@ -262,11 +271,11 @@ function run(now){
  if(!menuMode&&g.mode==='play'){acc+=Math.min(span,.16);let count=0;
    while(acc>=STEP&&count<9){
      const press=count===0&&edgeQueue.size?new Set([...keys,...edgeQueue]):keys;
-     prevPose={gen:g.generation,p:g.p&&{x:g.p.x,y:g.p.y,walk:g.p.walk},cam:{...g.cam}};
+     const p=g.p;prevPose={gen:g.generation,time:g.time,p:{x:p.x,y:p.y,vx:p.vx,vy:p.vy,walk:p.walk,motion:p.motion&&{...p.motion}},cam:{...g.cam}};
      g.step(press);if(count===0)edgeQueue.clear();count++;acc-=STEP;
    }
    if(count===9)acc=Math.min(acc,STEP);
- }else acc=0;
+ }else{acc=0;prevPose=null;}
  const nearby=g.enemies.find(e=>BOSS[e.type]&&!e.dead&&Math.abs(e.x-g.p.x)<12);
  const wind=g.mode==='title'?.20:nearby?.84:Math.min(.5,Math.abs(g.p.vx)/15);
  const isEcho=g.mode==='play'&&g.abilities.echo&&keys.has('echo')&&!menuMode;

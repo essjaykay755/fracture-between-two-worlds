@@ -2,6 +2,25 @@
    architectural state on each side of the fracture. All geometry is primitive mesh
    composition, material variation, world-space parallax and seeded detailing. */
 const FR_ART_MOTION=new WeakMap();
+// Mask overlapping structural runs at the same height, without touching the
+// collider data. Shared footing owns the overlap, then the earlier authored run.
+function frRenderSupports(supports){
+ return supports.flatMap((o,i)=>{
+  if(o.gate)return [o];
+  const rank=(o.mask??3)===3?1:0;
+  let spans=[[o.x,o.x+o.w]];
+  for(let j=0;j<supports.length&&spans.length;j++){
+   if(i===j)continue;
+   const p=supports[j],other=(p.mask??3)===3?1:0;
+   if(p.gate||other<rank||other===rank&&j>i||Math.abs(p.y-o.y)>.0015||(p.h>=1)!==(o.h>=1))continue;
+   const left=p.x,right=left+p.w;
+   if(left>=o.x+o.w-.0001||right<=o.x+.0001)continue;
+   spans=spans.flatMap(([x,y])=>left>=y||right<=x?[[x,y]]:[[x,Math.max(x,left)],[Math.min(y,right),y]]).filter(([x,y])=>y-x>.055);
+  }
+  if(spans.length===1&&spans[0][0]===o.x&&spans[0][1]===o.x+o.w)return [o];
+  return spans.map(([x,y])=>({...o,x,w:y-x}));
+ });
+}
 function buildArt(room,phase){
  'use strict';
  const A=[], motion=[], q=phase?1:0,W=room.w||50, id=room.id|0, theme=([0,1,2,2,5,5,3,3,4,4,2,3][id]??room.theme)|0,PI=Math.PI,TAU=PI*2,rand=(i)=>{
@@ -127,8 +146,10 @@ function buildArt(room,phase){
     for(let j=0;j<n;j++){
       const x=-42+j*step,X=x+step,lo=route(x),hi=route(X),bottom=Math.min(lo,hi),delta=Math.abs(lo-hi),D=plane===2?1.9:1.31;
       const m=plane===2?6:6,A=x+step*.50;
-      b(A,(bottom-22)*.5,z0,step+.039,bottom+22,D,line[j%6<2?2:0],0,m);
-      if(delta>.018)wedge(A,bottom+delta*.5,z0,step+.026,delta+.05,D,plane===0&&j%4===0?line[1]:line[j%6<2?2:0],0,m,0,hi>=lo?0:PI);
+      // Butt the ridge sections rather than overlap equal-depth faces. The sloped
+      // cap is set back in Z while keeping its small vertical overlap, so there is no crack.
+      b(A,(bottom-22)*.5,z0,step,bottom+22,D,line[j%6<2?2:0],0,m);
+      if(delta>.018)wedge(A,bottom+delta*.5,z0-.065,step,delta+.05,D,plane===0&&j%4===0?line[1]:line[j%6<2?2:0],0,m,0,hi>=lo?0:PI);
       if(plane!==2&&j%5===2&&bottom>7){
        wedge(A,bottom-.02,z0+1.03,step*.92,Math.min(delta+.12,1.62),.31,line[1],0,6,0,hi>=lo?0:PI);
       }
@@ -187,11 +208,11 @@ function buildArt(room,phase){
  function foundations(){
    const front=q?['#343647','#454758','#5f5964','#8b7e81','#292b3d']:['#35473b','#4a5943','#61694e','#9b956e','#28372f'];
    // Ground the actual collision slab; raised platforms are deliberately airy.
-   const solid=(room.plats||[]).filter(p=>!p.one&&p.h>1.55&&((p.mask||3)&(1<<q)));
+   const solid=frRenderSupports((room.plats||[]).filter(p=>!p.one&&p.h>1.55&&((p.mask||3)&(1<<q))));
    for(const p of solid){
     const top=p.y-p.h-.02,l=p.x,r=p.x+p.w,u=p.w*.5;
-    B(l+u,top-.42,-.54,p.w+.13,.84,3.15,front[0]);
-    B(l+u,top-.14,1.05,p.w+.20,.26,.28,front[2]);
+    B(l+u,top-.42,-.54,p.w-.027,.84,3.15,front[0]);
+    B(l+u,top-.14,1.08,p.w-.015,.26,.28,front[2]);
     B(l+u,top-.93,.96,p.w-.1,.25,.22,front[4]);
     B(l+u,top-2.57,-1.13,p.w-.08,3.2,2.28,front[4]);
     for(let j=0;j<Math.max(1,Math.ceil(p.w/2.56));j++){
@@ -390,7 +411,7 @@ function buildArt(room,phase){
      if(i%3!==1)arch(X+.12,y+3.12,z0,3.63,1.39,.79,2,.04,PI-.03,11);
      if(i>=4&&i<=6){
        for(let j=0;j<5;j++)B(X+.74,y+.88+j*.61,z0+.79,3.35,.12,.31,5,0,1);
-       for(let j=0;j<9;j++){const r=rand(i*13+j*44);B(X-.67+r*2.36,y+1.07+(j%5)*.61,z0+1.09,.21+r*.19,.4,.47,j%3?4:6,0,1);}
+       for(let j=0;j<9;j++){const r=rand(i*13+j*44);B(X-.67+r*2.36,y+1.07+(j%5)*.61,z0+1.09+j*.018,.21+r*.19,.4+j*.007,.47,j%3?4:6,0,1);}
      }
    }
    const fork=[[-1.6,-3.7,1.56,3.41],[-.91,-1.29,1.33,3.07],[-.31,.65,1.12,2.46],[.47,3.39,.72,2.49],[.26,5.33,.42,2.07],[-.57,7.34,.2,1.45],[-1.77,9.46,-.19,1.04],[-2.4,11.42,-.47,.72],[-1.71,13.35,-.87,.49]];

@@ -13,14 +13,14 @@ function frStage(g,phase,t,visibleX,gfx=true,drawP=null){
  const box=(x,y,z,sx,sy,sz,c,rz=0,m=0,rx=0,ry=0)=>a.push(['bevel',x,y,z,sx,sy,sz,c,rz,m,rx,ry]);
  const add=(shape,x,y,z,sx,sy,sz,c,rz=0,m=0,rx=0,ry=0)=>a.push([shape,x,y,z,sx,sy,sz,c,rz,m,rx,ry]);
  const range=26;
- for(const o of g.platformPositions(phase)){
+ for(const o of frRenderSupports(g.platformPositions(phase))){
   const x=o.x+o.w*.5, y=o.y;
   if(o.x>visibleX+range||o.x+o.w<visibleX-range)continue;
   if(o.gate){
    const c=o.membrane?'#86cada':q?'#988cac':'#c5a17e';
    for(let i=0;i<6;i++){
      let yy=y-o.h/6*(i+.5);
-     box(x,yy,.04,o.w*.82,o.h/6*.95,1.6,o.membrane?c:base,0,o.membrane?7:0);
+     box(x,yy,.04,o.w*.79,o.h/6*.95,1.6,o.membrane?c:base,0,o.membrane?7:0);
      box(x-o.w*.47,yy,.85,.09,o.h/6*.91,.065,c,0,3);
      box(x+o.w*.46,yy,.85,.07,o.h/6*.91,.06,c,0,1);
    }
@@ -39,7 +39,9 @@ function frStage(g,phase,t,visibleX,gfx=true,drawP=null){
   let i0=Math.max(0,Math.floor((left-o.x)/dx)),i1=Math.min(n,Math.ceil((right-o.x)/dx));
   for(let i=i0;i<i1;i++){
    const cx=o.x+(i+.5)*dx;
-   if(o.h<=1)box(cx,y-o.h*.5,lipZ,dx-.025,o.h,thick,base,0,0);
+   // The tread owns the exact collision elevation. Recess the hidden body roof
+   // instead of drawing two color layers on the same plane.
+   if(o.h<=1){const recess=Math.min(.055,o.h*.20);box(cx,y-(o.h+recess)*.5,lipZ,dx-.025,o.h-recess,thick,base,0,0);}
    box(cx,y-.076,lipZ,dx-.035,.152,thick+.075,stone,0,laneMat);
    box(cx,y-.152,lipZ+thick*.5-.012,dx-.045,.055,.064,activeAccent,0,o.mask===1||o.mask===2||o.converge?3:1);
    if(o.h>.8){

@@ -20,15 +20,112 @@ function ik(a,b,l1,l2,flip=1){
 }
 const IRON='#262a31',UNDER='#273235',CERAMIC='#c2ab82',GLOVE='#435150',BRASS='#997a53',GILT='#c6a166',RUST='#963e31',POME='#71342e',HEM='#c16f52',CAPE='#692c2b',INK='#1f2c32',VENT='#444042',CRACK='#24343b';
 const phaseC=(ph)=>ph===1||ph==='hollow'?'#93c7fa':'#e7b968';
-const stridePose=[
- [.245,.061,-.019,-.24,.099],[.105,.061,-.034,-.111,.108],[-.035,.062,-.013,.062,.103],[-.175,.072,.018,.257,.12],
- [-.308,.138,.046,.365,.148],[-.121,.317,.073,.202,.123],[.115,.301,.060,.009,.098],[.246,.142,.016,-.174,.100]
-];
-// Heel strike, load, passing, toe-off, heel lift, swing, recovery, approach.
-// The first coordinate stays linear through ground contact; raised poses ease between joint targets.
-function cycle(u){
- const k=fmod(u,TAU)*8/TAU,i=Math.floor(k),a=stridePose[i],b=stridePose[(i+1)%8],v=k-i;
- return a.map((z,n)=>lerp(z,b[n],n===0&&i<3?v:ease(v)));
+// Presentation-only gait tracking. Feet lock in world space during support, and inherit
+// support motion rather than the character velocity. Multiple reality passes share one pose.
+let motionFrame=null;
+const damp=(n,v,dt,time)=>lerp(n,v,1-Math.exp(-dt/time));
+const inv=(x,z,a)=>[x*Math.cos(a)-z*Math.sin(a),z*Math.cos(a)+x*Math.sin(a)];
+const yawVec=(x,z,a)=>[x*Math.cos(a)+z*Math.sin(a),z*Math.cos(a)-x*Math.sin(a)];
+const sign=n=>n<0?-1:1;
+function motionBasis(y,M){return M.yaw+lerp(M.hipTwist,M.chestTwist,ease(clamp((y-.65)/.60)));}
+function humanRig(out,p,M){
+ const z=p.z??.14, pt=([x,y,d])=>{const v=yawVec(x,d,motionBasis(y,M));return [p.x+v[0],p.y+y,z+v[1]];};
+ const transform=(rz,ry,rx,y)=>{
+  const a=motionBasis(y,M),sa=Math.sin(a),ca=Math.cos(a),sy=Math.sin(ry),cy=Math.cos(ry),sz=Math.sin(rz),cz=Math.cos(rz),sx=Math.sin(rx),cx=Math.cos(rx);
+  const C0=[cz*cy,sz*cy,-sy],C1=[cz*sy*sx-sz*cx,sz*sy*sx+cz*cx,cy*sx],C2=[cz*sy*cx+sz*sx,sz*sy*cx-cz*sx,cy*cx];
+  return [Math.atan2(C0[1],ca*C0[0]+sa*C0[2]),Math.asin(clamp(sa*C0[0]-ca*C0[2],-1,1)),Math.atan2(-sa*C1[0]+ca*C1[2],-sa*C2[0]+ca*C2[2])];
+ };
+ return {
+  mesh:(sh,x,y,d,w,h,dd,col,rz=0,mat=0,rx=0,ry=0)=>{
+   const [zz,yy,xx]=transform(rz,ry,rx,y);draw(out,sh,...pt([x,y,d]),w,h,dd,col,zz,mat,xx,yy);
+  },
+  part:(A,B,sh,w,d,col,mat=0)=>{
+   const a=pt(A),b=pt(B),x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],xy=Math.hypot(x,y),l=Math.hypot(xy,z);if(l<.005)return;
+   draw(out,sh,...mix(a,b,.5),w,l,d,col,-Math.atan2(x,y),mat,Math.atan2(z,xy));
+  }
+ };
+}
+function motionPose(p,t){
+ const m=p.motion||{}, vx=p.vx||0, vy=p.vy||0, f=sign(p.face);
+ const ground=Boolean(p.ground??p.grounded), supportVX=ground?(m.supportVX??p.groundVX??0):0;
+ const speed=Math.abs(vx), stride=clamp(m.stride??(speed/6.5));
+ const age=Number.isFinite(m.gait)?m.gait:Number.isFinite(p.walk)?p.walk:t*12;
+ let F=motionFrame, dt=F?t-F.t:0;
+ const reset=!F||F.key!==p.visualKey||dt<-.00001||dt>.19||Math.abs(p.x-F.x)>1.65||Math.abs(p.y-F.y)>1.6;
+ if(!reset&&Math.abs(dt)<.000001&&F.x===p.x&&F.y===p.y&&F.vx===vx&&F.vy===vy&&F.face===f&&F.ground===ground&&F.age===age)return F;
+ if(reset){dt=0;motionFrame=F={feet:[{},{}],r:0,land:0,launch:0,air:0,rear:0,tip:0,dx:0,stop:0};}
+ else dt=clamp(dt,0,.058);
+ const wasGround=F.ground??ground,newlyLanded=ground&&!wasGround,takeoff=!ground&&wasGround;
+ const contact=Math.sin(age), doubleContact=Math.cos(age*2+.16);
+ const turn=clamp(m.turn??f,-1,1), aim=p.attack>0?lerp(turn,f,.77):turn;
+ const targetYaw=PI*.5*(1-aim);
+ F.yaw=reset?targetYaw:damp(F.yaw,targetYaw,dt,Math.abs(targetYaw-F.yaw)>.48?.048:.033);
+ F.r=reset?stride:damp(F.r,stride,dt,stride>F.r?.070:.103);
+ F.land=Math.max(m.land??0,newlyLanded?clamp(Math.abs(F.vy||0)/10,.21,1):F.land*Math.exp(-dt/.075));
+ F.launch=Math.max(m.launch??0,m.takeoff?clamp(m.takeoff/.14):0,takeoff?clamp(vy/10.8,.34,1):F.launch*Math.exp(-dt/.048));
+ F.air=reset?+!ground:damp(F.air,+!ground,dt,ground?.035:.045);
+ const quick=clamp((p.dash||0)/.145), skid=clamp(m.skid??(m.mode==='brake'?.6:0));
+ const ax=Number.isFinite(m.ax)?m.ax:dt>.002?clamp((vx-(F.vx??vx))/dt,-48,48):0;
+ const tilt=clamp((m.lean??.57*vx/6.5)*f+.32*ax*f/48,-1,1), bodyload=clamp(F.land*1.12);
+ const ath=clamp(Math.abs(vy)/12), rising=clamp((vy+1.5)/8), falling=clamp((-vy-.6)/9), apex=(1-ath)*F.air;
+ const running=ground&&(speed>.23||Math.abs(m.intent||0)>.1), braking=ground&&((m.intent??sign(vx))===0||m.mode==='brake'||skid>.32);
+ F.stop=running?Math.max(0,F.stop-dt*6):clamp(F.stop+dt*5.4);
+ const wiggle=.020*Math.sin(t*2.45)+.009*Math.sin(t*4.65+1.2);
+ const load= - .043*(1+doubleContact)*.5*F.r*(1-F.air) - .14*bodyload + .062*F.launch + .024*wiggle;
+ const hipTwist=F.r*.177*contact*(1-F.air)+.055*tilt+skid*.117*f;
+ const chestTwist= -F.r*.255*Math.sin(age+.50)*(1-F.air)-.044*tilt+.096*skid*f;
+ F.hipTwist=reset?hipTwist:damp(F.hipTwist,hipTwist,dt,.045);
+ F.chestTwist=reset?chestTwist:damp(F.chestTwist,chestTwist,dt,.04);
+ const counter=.46*F.r*Math.sin(age-.28)*(1-F.air), lift=.12*F.r*Math.sin(age-.73)*(1-F.air);
+ const contacts=[],z0=p.z??.14;
+ for(let i=0;i<2;i++){
+  const ft=F.feet[i],side=i===0?1:-1,u=fmod(age/TAU+i*.50,1),stance=u<=.526;
+  const v=clamp((u-.526)/.474),extent=lerp(.168,.296,F.r);
+  const sk=stance?lerp(extent,-extent,u/.526):lerp(-extent,extent+F.r*.045,ease(v));
+  const h=stance?0:Math.sin(v*PI)**1.31*(.070+F.r*.245), fwd=lerp(side*.071,sk,F.r+(1-F.r)*.35);
+  const apexNear=[.141+apex*.135+F.launch*.126,.092+apex*.288+rising*.172, .132];
+  const apexFar=[-.161-apex*.103-F.launch*.229,.079+rising*.224+apex*.251,-.133];
+  const ext=i===0?[.089,.077,.123]:[-.112,.091,-.131],wall=(p.wall||0)&&F.air>.26;
+  let inair= i===0?mix(ext,apexNear,clamp(.51+apex*.39+rising*.4)):mix(ext,apexFar,clamp(.46+apex*.52+rising*.43));
+  inair[0]+=falling*(i===0?.105:-.038)-quick*(i===0?.414:.43);
+  inair[1]+=quick*(i===0?.17:.24);
+  if(wall){inair=i===0?[.236,.299,.107]:[-.051,.112,-.138];}
+  const neutral=[side*.068,.066,side*.130],grow=braking?F.stop:0;
+  let l=mix([fwd,.066+h,side*(.130+.010*F.r)],neutral,grow);
+  l=mix(l,inair,F.air);
+  const world=yawVec(l[0],l[2],motionBasis(l[1],F)), target=[p.x+world[0],z0+world[1]];
+  if(!stance||!ground||F.stop>.63)ft.released=false;
+  let plant=ground&&((running&&stance&&!ft.released)||!running&&F.stop>.63);
+  if(!reset&&ft.pin&&plant){
+   ft.pin[0]+=supportVX*dt;
+   // If the stance can no longer be reached during a rapid pivot, lift it early.
+   // Never drag an allegedly planted foot laterally in order to fit the body rig.
+   if(running&&Math.hypot(ft.pin[0]-p.x,ft.pin[1]-z0)>.47){
+    ft.released=true;ft.catch=.045;plant=false;
+   }
+  } else if(plant)ft.pin=target.slice();
+  if(!plant)ft.pin=null;
+  ft.catch=Math.max(0,(ft.catch||0)-dt);
+  let xz;
+  if(ft.pin)xz=ft.pin.slice();
+  else if(ft.world&&ground){xz=mix(ft.world,target,1-Math.exp(-dt/(running?.040:.078)));}
+  else xz=target;
+  const footY=plant?.066:l[1]+(ft.released?.066-Math.min(.044,ft.catch):0);
+  const tau=motionBasis(footY,F), local=inv(xz[0]-p.x,xz[1]-z0,tau);
+  const toeGround=stance&&u>.38?Math.sin(clamp((u-.38)/.146)*PI*.5)*.29:stance?0:-.30*Math.sin(PI*v);
+  const toe=lerp(toeGround, i===0?lerp(.31,-.37,rising):lerp(.24,.46,rising),F.air);
+  contacts.push({p:[local[0],footY,local[1]],toe,anchor:ft.pin?.slice()||null});
+  ft.world=xz;ft.phase=u;
+ }
+ const liftAir=rising*.04+apex*.045-falling*.027;
+ const spine= .080*F.r+.034*tilt+.095*quick-.13*F.land-.1*skid;
+ const sway= .047*contact*F.r*(1-F.air);
+ // Damped cloth lag follows support compression, momentum and torso swing, not a separate periodic bob.
+ const wanted=clamp(speed*.071+Math.abs(vy)*.029+quick*.38);
+ const lag=reset?wanted:damp(F.rear,wanted,dt,ground?.093:.14);
+ F.tip=reset?wanted:damp(F.tip,lag,dt,.12); F.rear=lag;
+ Object.assign(F,{key:p.visualKey,x:p.x,y:p.y,t,vx,vy,face:f,ground,age,load,spine,sway,wiggle,contacts,counter,lift,Fair:F.air,apex,falling,rising,quick,cloth:lag,clothTip:F.tip,liftAir,turn,skid});
+ return F;
 }
 function keys(t,k){
  for(let i=1;i<k.length;i++){if(t<=k[i][0]){let v=clamp((t-k[i-1][0])/(k[i][0]-k[i-1][0]));return k[i-1].slice(1).map((z,j)=>lerp(z,k[i][j+1],ease(v)));}}
@@ -45,12 +142,13 @@ function leg(m,hip,ankle,far, toe=0){
  const knee=ik(hip,ankle,.337,.345,1), z=ankle[2],k=mix(hip,knee,.27),l=mix(knee,ankle,.89);
  m.part(hip,knee,'bevel',far?.176:.194,.191,far?'#47463b':'#59533e');
  m.part(k,mix(hip,knee,.81),'bevel',.151,.205,far?'#6b6147':'#837054');
- joint(m,knee,1,!far);
+ m.mesh('sphere',knee[0],knee[1],knee[2],.169,.137,.176,far?'#414136':'#514537',0);
+ if(!far){const b=mix(knee,ankle,.13);m.mesh('bevel',b[0]+.015,b[1],b[2]+.082,.116,.047,.032,'#8a7352',-.16);m.mesh('bevel',b[0]+.014,b[1]+.002,b[2]+.101,.046,.021,.016,GILT,-.17,1);}
  m.part(knee,ankle,'bevel',.127,.153,IRON,1);
  const aa=mix(knee,ankle,.24),ab=mix(knee,ankle,.79);aa[2]+=far?.012:.061;ab[2]+=far?.012:.061;
  m.part(aa,ab,'bevel',far?.126:.156,.075,far?'#75725d':CERAMIC);
  m.mesh('bevel',l[0],l[1],l[2]+.013,.163,.081,.167,UNDER,.04,1);
- const dx=ankle[0]+.059,dy=Math.max(.057,ankle[1]-.020)+Math.sin(toe)*.018;
+ const dx=ankle[0]+.059,dy=Math.max(.060+Math.abs(Math.sin(toe))*.124,ankle[1]-.008);
  m.mesh('bevel',dx,dy,z,.262,.108,.215,far?'#343a3b':'#3e4644',toe,1);
  m.mesh('wedge',dx+.075,dy+.025,z,.128,.073,.183,far?'#5c5542':'#897752',toe,1,0,Math.PI*.5);
  m.mesh('bevel',dx+.019,dy-.041,z,.239,.026,.203,IRON,toe,1);
@@ -95,36 +193,28 @@ function arm(m,shoulder,hand,far,phase,blade=null,using=0){
  }
 }
 function drawDrifter(out,p,t=0,phase=0){
- const f=p.face<0?-1:1,m=rig(out,p.x,p.y,p.z??.14,f),ground=p.ground??p.grounded??false;
- const speed=Math.abs(p.vx||0),seek=clamp(speed/6.5),age=Number.isFinite(p.walk)?p.walk:t*12;
- const [fx,fy,bobArm,arc,incline]=cycle(age),[bx,by]=cycle(age+PI);
- const airborne=!ground,v=p.vy||0,rising=v>.14,quick=clamp((p.dash||0)/.145),hang=!!p.wall&&airborne,using=clamp((p.using||0)/.22);
- const stagger=clamp(((p.hit||0)-.75)/.30), land=clamp((p.landing||p.land||0)*8.5), breathing=Math.sin(t*2.8)*.013;
+ const M=motionPose(p,t),m=humanRig(out,p,M),ground=M.ground,speed=Math.abs(p.vx||0),seek=M.r,age=M.age;
+ const airborne=!ground,v=p.vy||0,rising=v>.14,quick=M.quick,hang=!!p.wall&&airborne,using=clamp((p.using||0)/.22);
+ const stagger=clamp(((p.hit||0)-.75)/.30), breathing=M.wiggle;
  const combo=(p.combo||0)%3,attacking=(p.attack||0)>0,elapsed=clamp(.28-(p.attack||0),0,.28);
  const [sx,sy,lean,crouch,angle,trail]=attacking?keys(elapsed,bladePose[combo]):[0,0,0,0,-.89,0];
- const guard=using*.22, sprint=seek*seek*.078, tuck=airborne?clamp(1-Math.abs(v)/11):0;
- const bob=ground?breathing+(bobArm-breathing)*seek-land*.081:(rising?-.022:.007)-tuck*.053;
- const hip=[-.026+incline*seek*.26+quick*.077-stagger*.097+lean*.29,.709+bob+crouch,0],
-  head=[.014+sprint+quick*.13-stagger*.123+lean*.61,.709+bob+crouch+.655+using*.019,.048],
-  chest=[.007+sprint+quick*.104-stagger*.076+lean*.67,.709+bob+crouch+.296,.020],
-  shoulderF=[chest[0]-.034,chest[1]+.153,.193],shoulderB=[chest[0]+.032,chest[1]+.126,-.174];
- const near=[lerp(.068,fx,seek),lerp(.061,fy,seek),.123],far=[lerp(-.091,bx,seek),lerp(.061,by,seek),-.119];
- if(airborne){
-  const compressed=[.184+tuck*.055,.225+tuck*.168,.132], extended=[.264,.117,.122];
-  const front=hang?[.282,.312,.151]:rising?compressed:mix(extended,compressed,tuck*.72);
-  const back=hang?[.017,.391,-.132]:rising?[-.210,.336+tuck*.053,-.125]:mix([-.265,.169,-.122],[-.158,.324,-.128],tuck*.98);
-  for(let k=0;k<3;k++){near[k]=front[k];far[k]=back[k];}
- }
- if(quick){near[0]=lerp(near[0],-.177,quick);far[0]=lerp(far[0],-.46,quick);near[1]+=quick*.135;far[1]+=quick*.198;}
- const handBack=[-.125-arc*seek*.60-quick*.147-lean*.31,chest[1]-.256+(airborne?.09+tuck*.12:0)+Math.abs(lean)*.44,-.176];
- const handFront=[.063+arc*seek*.68+sx+guard,chest[1]-.259+sy+(rising&&airborne?.099+tuck*.071:0)+using*.192,.197+trail*.052];
- if(hang&&!attacking){handFront[0]=.366;handFront[1]=chest[1]+.221;handBack[0]=.052;handBack[1]=chest[1]-.003}
- if(stagger){handFront[0]-=stagger*.205;handFront[1]+=stagger*.29;handBack[0]-=stagger*.119;}
- const cloth=clamp(seek*.49+quick*.52+(airborne?.15:0)+Math.abs(v)*.021),rear=-.25-.46*cloth;
- const anchor=[chest[0]-.181,chest[1]+.125,.163];
- const tail=[rear+Math.sin(t*6+age*.22)*.052-lean*.38,chest[1]-.40+cloth*.57+Math.abs(lean)*.22,.162+cloth*.095];
+ const guard=using*(attacking?.028:.205), bob=M.load+M.liftAir*M.air, torsoSet=M.spine;
+ const hip=[-.029+M.sway+quick*.061-stagger*.109+lean*.27,.711+bob+crouch,.011*Math.sin(age)*seek];
+ const chest=[hip[0]+.029+torsoSet+.64*lean,.996+bob*.77+crouch*.79+breathing*.37,.025-.010*Math.sin(age)*seek];
+ const head=[chest[0]+.028+quick*.064-stagger*.041+lean*.24,1.361+bob*.56+crouch*.49+using*.013,-.007];
+ const shoulderF=[chest[0]-.015,chest[1]+.143+M.lift*.015,.199],shoulderB=[chest[0]+.034,chest[1]+.129-M.lift*.035,-.177];
+ const [near,far]=M.contacts.map(v=>v.p);
+ const counter=M.counter, iAir=M.air, tuck=M.apex;
+ const sway=hip[0]*.34;
+ const handBack=[-.121-counter*.68-quick*.157-lean*.56+sway,chest[1]-.197+iAir*(.047+tuck*.143)+M.launch*.084+Math.abs(lean)*.49,-.170-counter*.061-tuck*.061];
+ const handFront=[.081+counter*.65+sx+guard+.046*M.land+sway,chest[1]-.234+sy+iAir*(M.rising*.145+.112*tuck)+using*.184,.197+trail*.052+tuck*.038];
+ if(hang&&!attacking){handFront[0]=.352;handFront[1]=chest[1]+.194;handBack[0]=.013;handBack[1]=chest[1]-.047}
+ if(stagger){handFront[0]-=stagger*.183;handFront[1]+=stagger*.30;handBack[0]-=stagger*.136;}
+ const cloth=M.cloth, rear=-.235-.56*cloth;
+ const anchor=[chest[0]-.186,chest[1]+.125,.164];
+ const tail=[rear+Math.sin(t*5.5+age*.18)*(.019+.035*cloth)-lean*.40,chest[1]-.447+cloth*.62+Math.abs(lean)*.27-.07*M.land,.165+cloth*.103+.033*Math.sin(t*5.1)];
  m.part([anchor[0],anchor[1],anchor[2]-.29], [tail[0]+.037,tail[1]-.14,tail[2]-.34],'wedge',.324,.115,CAPE);
- leg(m,[hip[0]-.033,hip[1]-.027,-.109],far,true,rising&&airborne?.34:-.06);
+ leg(m,[hip[0]-.063,hip[1]-.025,-.120],far,true,M.contacts[1].toe);
  arm(m,shoulderB,handBack,true,phase);
  m.mesh('bevel',hip[0],hip[1]+.028,-.008,.312,.238,.357,UNDER,-.11*seek,0);
  m.mesh('bevel',hip[0]-.032,hip[1]+.005,.136,.265,.168,.133,'#6a5943',-.15,1);
@@ -138,13 +228,16 @@ function drawDrifter(out,p,t=0,phase=0){
  m.mesh('bevel',hip[0]+.06,hip[1]+.098,.243,.085,.082,.036,GILT,.12,1);
  m.mesh('bevel',hip[0]-.118,hip[1]-.035,.217,.113,.135,.112,'#8b613d',-.16,0);
  m.mesh('bevel',hip[0]-.118,hip[1]+.017,.276,.107,.035,.019,'#bf956a',-.16,0);
- leg(m,[hip[0]+.044,hip[1]-.02,.110],near,false,airborne?(rising?-.43:.2):(seek>0.12?Math.sin(age)*.18:0));
+ leg(m,[hip[0]+.052,hip[1]-.024,.120],near,false,M.contacts[0].toe);
  m.mesh('bevel',chest[0]-.102,chest[1]+.114,.045,.328,.173,.431,RUST,.196,0);
  m.mesh('bevel',chest[0]-.082,chest[1]+.201,.077,.277,.081,.351,HEM,.10,0);
  m.mesh('wedge',chest[0]+.077,chest[1]+.080,.18,.223,.244,.134,POME,.34,0,0,-.20);
- m.part(anchor,tail,'bevel',.257,.089,RUST);
+ const fold=mix(anchor,tail,.43);fold[2]+=.054+cloth*.039;
+ m.part(anchor,fold,'bevel',.235,.065,RUST);
+ m.part(fold,tail,'leaf',.272,.076,RUST);
+ m.part([anchor[0]+.043,anchor[1]-.021,anchor[2]-.093],[tail[0]+.085,tail[1]-.057,tail[2]-.069],'leaf',.146,.066,POME);
  m.part([anchor[0]-.064,anchor[1]-.071,anchor[2]+.037],[tail[0]-.046,tail[1]-.026,tail[2]+.041],'bevel',.041,.022,HEM);
- const flap=[tail[0]-.125-Math.sin(t*5.1+age)*(.023+cloth*.048),tail[1]-.141+cloth*.14,tail[2]-.012];
+ const flap=[tail[0]-.12-.104*M.clothTip-Math.sin(t*4.4+age*.21)*(.020+cloth*.046),tail[1]-.14+M.clothTip*.18-.025*M.land,tail[2]-.012+.053*Math.sin(t*4.9+1.2)*M.clothTip];
  m.part(tail,flap,'wedge',.239,.101,CAPE);
  m.part([tail[0]+.081,tail[1]+.017,tail[2]-.19],[flap[0]+.047,flap[1]-.037,flap[2]-.23],'wedge',.145,.117,POME);
  // Exposed hem saddlestitch and a tiny snap brighten the red shape without an outline shader.
@@ -393,7 +486,7 @@ function drawEnemy(out,e,t=0,phase=0){
   default:return keeper(out,e,t,phase);
  }
 }
-return {drawDrifter,drawEnemy};
+return {drawDrifter,drawEnemy,pose:motionPose};
 })();
 function drawDrifter(out,p,t,phase){return FractureActors.drawDrifter(out,p,t,phase);}
 function drawEnemy(out,e,t,phase){return FractureActors.drawEnemy(out,e,t,phase);}

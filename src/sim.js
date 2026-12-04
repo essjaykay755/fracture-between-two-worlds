@@ -2,8 +2,15 @@
 const STEP=1/60, RUN=6.5, ACCEL=48, AIR=39, GRAVITY=35, JUMP=10.8, WALL_JUMP=10.7,
       MAX_FALL=20, COYOTE=6, BUFFER=6, DASH_SPEED=15.8, DASH_TIME=.23,
       PLAYER_HALF=.33, PLAYER_H=1.55, SHIFT_COOLDOWN=.28, ANCHOR_TIME=4.5, CONVERGENCE_TIME=7, CONVERGENCE_RADIUS=16;
+// Motion presentation runs alongside the mechanics. None of these values feed
+// collision, velocity, phase, attack timing, or authored jump windows.
+const FR_MOTION_LAND=.18, FR_MOTION_JUMP=.14, FR_MOTION_RAD_PER_METRE=5.6;
 const clamp=(a,l,h)=>Math.max(l,Math.min(a,h));
 const toward=(x,y,d)=>x<y?Math.min(x+d,y):Math.max(x-d,y);
+function motionSeed(){
+ return {mode:'idle',gait:0,stride:0,lean:0,turn:1,intent:0,landing:0,land:0,takeoff:0,launch:0,skid:0,impact:0,
+         travel:0,contact:0,surface:'stone',ax:0,supportVX:0,supportVY:0};
+}
 const phaseHas=(mask,phase)=>((mask??3)&(1<<phase))!==0;
 const overlaps=(l,b,r,t,x,y,w,h)=>r>x+1e-5&&l<x+w-1e-5&&t>y-h+1e-5&&b<y-1e-5;
 const AV={
@@ -32,7 +39,7 @@ class FractureGame {
  get room(){return ROOMS[this.r]}
  spawn(r,at,phase,reset=false){
   this.r=r;this.phase=phase;const s=at||this.room.start;
-  this.p={x:s[0],y:s[1],vx:0,vy:0,face:1,ground:false,wall:0,walk:0,attack:0,hit:0,dash:0,using:0,groundID:null,groundVX:0,groundVY:0,hp:5,coyote:0,buffer:0,airDash:true,combo:0};
+  this.p={x:s[0],y:s[1],vx:0,vy:0,face:1,ground:false,wall:0,walk:0,attack:0,hit:0,dash:0,using:0,groundID:null,groundVX:0,groundVY:0,hp:5,coyote:0,buffer:0,airDash:true,combo:0,motion:motionSeed()};
   this.anchor=null;this.con=0;this.pendingCon=false;this.field=null;this.cd=0;this.shiftBuffer=0;this.shiftCount??=0;this.sinceHit=0;this.halt=0;this.death=0;this.wave=null;this.denied=0;this.dashBypass=null;this.shake=0;this.fx=[];this.fronts=[];this.relay=null;this.frozenInput=new Set();this.recoveryKeys=new Set();this.platMotion=new Map();this.mixSeed=246471+913*r;this.nodes=this.room.nodes||[];
   this.enemies=(this.room.enemies||[]).map((e,i)=>{const d=BOSS[e.type]||MINOR[e.type]||MINOR.keeper;return {...e,...d,ox:e.x,oy:e.y,home:e.x,maxHp:d.hp,id:r+':'+i,vx:0,face:-1,hit:0,wind:0,attack:0,rest:.8+i*.13,stage:0,active:false,dead:this.bosses[e.type]||this.defeated[r+':'+i]||false,spent:false,window:0,cycle:0}});
   this.cam={x:clamp(s[0]+4,5,Math.max(5,this.room.w-4)),y:Math.max(2.6,s[1]+2.65)};this.enterTime=this.time;this.generation++;this.lastSurface='stone';this.lastTune=0;
@@ -236,6 +243,31 @@ class FractureGame {
    }
   }
  }
+ motionFrame(p,dt,intent,previousVX,localDX,groundBefore,landed,impact,jumped){
+  const m=p.motion,speed=Math.abs(p.vx),oldContact=Math.floor(m.gait/Math.PI);
+  const braking=p.ground&&speed>1.45&&(intent===0||intent*p.vx<0);
+  m.intent=intent;
+  m.ax=clamp((p.vx-previousVX)/dt,-76,76);
+  m.turn=toward(m.turn,p.face,dt*18);
+  m.lean=toward(m.lean,clamp(p.vx/RUN*.79+m.ax*.0031,-1,1),dt*7.25);
+  m.stride=toward(m.stride,p.ground&&p.dash<=0&&p.hit<=0?clamp(speed/RUN,0,1):0,dt*(p.ground?8.5:6.7));
+  m.skid=toward(m.skid,braking?clamp(speed/RUN,0,1):0,dt*(braking?16:7.6));
+  m.landing=Math.max(0,m.landing-dt);m.takeoff=Math.max(0,m.takeoff-dt);
+  if(jumped)m.takeoff=FR_MOTION_JUMP;
+  if(landed&&!groundBefore&&impact>1.65){m.impact=impact;m.landing=FR_MOTION_LAND;}
+  if(!m.landing)m.impact=0;
+  m.land=m.landing/FR_MOTION_LAND*clamp(m.impact/10.5,0,1);
+  m.launch=m.takeoff/FR_MOTION_JUMP;
+  m.supportVX=p.ground?p.groundVX:0;m.supportVY=p.ground?p.groundVY:0;
+  if(landed)m.surface=landed.move||landed.anchor?'metal':this.room.theme===1?'moss':this.room.theme===2?'wet':this.room.theme===3?'metal':'stone';
+  if(p.ground&&groundBefore&&p.dash<=0&&p.hit<=0){
+   const meters=Math.abs(localDX);m.travel+=meters;m.gait+=meters*FR_MOTION_RAD_PER_METRE;
+  }
+  const contact=Math.floor(m.gait/Math.PI);
+  m.contact=contact%2;
+  if(contact!==oldContact&&speed>1.2&&m.landing<.115)this.sound('step',{strength:.30+.13*m.stride,surface:m.surface,pan:p.face*.13+(m.contact?-.045:.045)});
+  m.mode=p.dash>0?'dash':p.hit>.70?'hurt':p.ground?(braking?'brake':speed>.30?'run':'idle'):(p.wall&&p.vy<0?'wall':p.vy>.20?'rise':'fall');
+ }
  step(keys=this.keys){
   this.keys=keys;
   // A held key that caused a fall shouldn't immediately do it again after retry.
@@ -250,7 +282,7 @@ class FractureGame {
   }
   if(this.halt>0){for(const k of keys)if(!this.prevKeys.has(k))this.frozenInput.add(k);this.halt--;this.time=timeWas;return}
   const just=k=>(keys.has(k)&&!this.prevKeys.has(k))||this.frozenInput.has(k);
-  const p=this.p,dt=STEP;this.cd=Math.max(0,this.cd-dt);this.denied=Math.max(0,this.denied-dt);this.shake=Math.max(0,this.shake-dt);
+  const p=this.p,dt=STEP,previousVX=p.vx;let jumped=false;this.cd=Math.max(0,this.cd-dt);this.denied=Math.max(0,this.denied-dt);this.shake=Math.max(0,this.shake-dt);
   p.using=Math.max(0,p.using-dt);p.hit=Math.max(0,p.hit-dt);p.attack=Math.max(0,p.attack-dt);p.dash=Math.max(0,p.dash-dt);
   if(this.anchor&&this.anchor.end<=this.time){this.anchor=null;this.sound('deny',.45);}
   if(just('shift'))this.attemptShift();
@@ -273,7 +305,7 @@ class FractureGame {
   }
   if(p.buffer>0&&(p.ground||p.coyote>0||p.wall)&&p.dash<=0){
    if(!p.ground&&!p.coyote&&p.wall){p.vx=-p.wall*7.2;p.face=-p.wall;p.vy=WALL_JUMP;p.wallLock=.13}else{p.vy=JUMP+(p.groundVY||0);p.vx+=p.groundVX||0}
-   p.ground=false;p.groundID=null;p.groundVX=0;p.groundVY=0;p.coyote=0;p.buffer=0;this.sound('jump',.8);
+   p.ground=false;p.groundID=null;p.groundVX=0;p.groundVY=0;p.coyote=0;p.buffer=0;jumped=true;this.sound('jump',.8);
   }
   p.wallLock=Math.max(0,(p.wallLock||0)-dt);
   if(p.dash<=0){if(p.wallLock<=0)p.vx=toward(p.vx,d*RUN,(p.ground?ACCEL:AIR)*dt);
@@ -296,11 +328,12 @@ class FractureGame {
    if(p.vy<=0&&oldY>=o.y-.095&&ny<=o.y&&(!landed||o.y>landed.y)){ny=o.y;landed=o}
    else if(p.vy>0&&!o.one&&oldY+PLAYER_H<=o.y-o.h+.025&&ny+PLAYER_H>o.y-o.h){ny=Math.min(ny,o.y-o.h-PLAYER_H);p.vy=0}
   }
+  const impact=landed?Math.max(0,(landed.vy||0)-p.vy):0;
   if(landed){if(!wasGround&&p.vy<-4.5){this.sound('land',clamp(-p.vy/12,.4,1.05));this.burst(p.x,landed.y+.03,'#c0b298',5,1.25)}p.vy=0;p.ground=true;p.groundID=landed.id;p.groundVX=landed.vx;p.groundVY=landed.vy;p.airDash=true}
   else {p.ground=false;p.groundID=null;}
   p.y=ny;
   p.walk+=Math.abs(p.x-oldX)*5.6;
-  if(p.ground&&Math.floor(p.walk/Math.PI)!==Math.floor((p.walk-Math.abs(p.x-oldX)*5.6)/Math.PI)&&Math.abs(p.vx)>1.2)this.sound('step',{strength:.40,surface:this.room.theme===1?'moss':this.room.theme===2?'wet':this.room.theme===3?'metal':'stone',pan:p.face*.17});
+  this.motionFrame(p,dt,d,previousVX,p.x-oldX,wasGround,landed,impact,jumped);
   if(p.y<-8.5){this.die();this.prevKeys=new Set(keys);this.frozenInput.clear();return}
   for(const h of this.hazards())if(overlaps(p.x-.26,p.y+.06,p.x+.26,p.y+1.3,h.x,h.y,h.w,h.h))this.hurt(1,p.x<h.x+h.w*.5?-1:1);
   this.combat(dt,just('attack'));

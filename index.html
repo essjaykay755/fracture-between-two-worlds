@@ -371,7 +371,7 @@ const ROOMS=[
 /* FRACTURE / untextured, instanced native WebGL2 renderer. All resources generated here. */
 (() => {
 'use strict';
-const PI=Math.PI,TAU=PI*2, clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const PI=Math.PI,TAU=PI*2, VIEW_NEAR=1.0, VIEW_FAR=160., clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const add=(a,b)=>a.map((x,i)=>x+b[i]), sub=(a,b)=>a.map((x,i)=>x-b[i]), dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const nrm=a=>{const l=Math.hypot(...a)||1;return a.map(x=>x/l)}, cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 function matmul(a,b){const c=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++)c[i*4+j]=a[j]*b[i*4]+a[j+4]*b[i*4+1]+a[j+8]*b[i*4+2]+a[j+12]*b[i*4+3];return c}
@@ -611,7 +611,7 @@ void main(){
 }`;
 const postF=`#version 300 es
 precision highp float;`+rayCode+`
-uniform sampler2D u_tex,u_depth;uniform vec2 u_px;
+uniform sampler2D u_tex,u_depth;uniform vec2 u_px,u_depthRange;
 uniform vec4 u_wave;uniform vec3 u_radii;uniform vec2 u_waveShear;uniform float u_t,u_rim,u_phase,u_quality,u_theme,u_hasSh;
 precision highp sampler2DShadow;uniform sampler2DShadow u_lightAtlas;uniform mat4 u_lightVP;
 out vec4 outc;
@@ -619,7 +619,7 @@ float H(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 vec3 highlights(vec2 uv){vec3 c=texture(u_tex,uv).rgb;return max(c-.73,0.);}
 vec3 waveSpace(vec3 p){p.x-=dot(p.yz,u_waveShear);return p/u_radii;}
 float lumin(vec3 c){return dot(c,vec3(.213,.715,.072));}
-float linearEye(float d){return 48./(160.15-(d*2.-1.)*159.85);}
+float linearEye(float d){float n=u_depthRange.x,f=u_depthRange.y;return 2.*n*f/(f+n-(d*2.-1.)*(f-n));}
 vec3 aa(vec3 c){
  float a=lumin(c);
  float n=lumin(texture(u_tex,v_uv+vec2(0.,u_px.y)).rgb),s=lumin(texture(u_tex,v_uv-vec2(0.,u_px.y)).rgb);
@@ -647,8 +647,8 @@ void main(){
   b+=.42*(highlights(v_uv+p*1.6)+highlights(v_uv-p*1.6)+highlights(v_uv+vec2(p.x,-p.y)*1.6)+highlights(v_uv+vec2(-p.x,p.y)*1.6));
   c+=b*.085;
   vec3 r=ray(v_uv);
-  float depth=texture(u_depth,v_uv).r,near=.15,far=160.;
-  float eyeD=2.*near*far/(far+near-(depth*2.-1.)*(far-near));
+  float depth=texture(u_depth,v_uv).r;
+  float eyeD=linearEye(depth);
   float tr=min(40.,eyeD/max(.07,dot(r,-u_rz)));
   if(u_theme<3.7&&u_rim<.1){
    float v=shafts(u_eye+r*tr*.49)+shafts(u_eye+r*tr*.65)+shafts(u_eye+r*tr*.80)+shafts(u_eye+r*tr*.93);
@@ -669,8 +669,7 @@ void main(){
   float a=dot(d,d),b=dot(o,d),z=dot(o,o)-u_wave.w*u_wave.w,k=b*b-a*z;
   if(k>0.){
    float h=sqrt(k),t=(-b-h)/a;if(t<0.)t=(-b+h)/a;
-   float n=.15,f=160.,depth=texture(u_depth,v_uv).r;
-   float sceneDepth=2.*n*f/(f+n-(depth*2.-1.)*(f-n));
+   float depth=texture(u_depth,v_uv).r,sceneDepth=linearEye(depth);
    if(t>0.&&t*dot(r,-u_rz)<sceneDepth+.12){
     vec3 p=o+d*t;
     vec3 shaping=p/u_radii;
@@ -843,7 +842,7 @@ class FractureRenderer{
   const focus3=[focus[0]??cam.x,focus[1]??cam.y,focus[2]??0];
   let tx=Number(cam.x)||0, ty=Number(cam.y)||0, pitch=cam.pitch??0, zoom=cam.zoom??1;
   const ratio=this.w/this.height, fov=38*PI/180,B=Math.tan(fov/2),A=B*ratio;
-  const eye=[tx+2.2,ty+2.58+pitch,20/zoom],target=[tx,ty,0],v=view(eye,target),vp=matmul(perspective(fov,ratio,.15,160),v.m);
+  const eye=[tx+2.2,ty+2.58+pitch,20/zoom],target=[tx,ty,0],v=view(eye,target),vp=matmul(perspective(fov,ratio,VIEW_NEAR,VIEW_FAR),v.m);
   this.vp=vp;
   let showOther=!!(other&&(wave||echo)), wave4=[0,0,0,0], radii=[1,1,1.17], shear=[0,0], rim=0,clip0=0,crest=1;
   if(showOther){
@@ -896,7 +895,7 @@ class FractureRenderer{
   g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,this.sceneTex);this._i(this.post,'u_tex',0);
   g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,this.sceneDepth);this._i(this.post,'u_depth',1);
   g.activeTexture(g.TEXTURE2);g.bindTexture(g.TEXTURE_2D,this.shTex);this._i(this.post,'u_lightAtlas',2);this._mat(this.post,'u_lightVP',svp);this._f(this.post,'u_hasSh',shadows?1:0);this._f(this.post,'u_theme',theme);
-  this._v2(this.post,'u_px',1/this.w,1/this.height);this._v4(this.post,'u_wave',wave4);this._v3(this.post,'u_radii',radii);this._v2(this.post,'u_waveShear',shear[0],shear[1]);
+  this._v2(this.post,'u_px',1/this.w,1/this.height);this._v2(this.post,'u_depthRange',VIEW_NEAR,VIEW_FAR);this._v4(this.post,'u_wave',wave4);this._v3(this.post,'u_radii',radii);this._v2(this.post,'u_waveShear',shear[0],shear[1]);
   this._f(this.post,'u_t',t);this._f(this.post,'u_rim',rim);this._f(this.post,'u_phase',phase);this._f(this.post,'u_quality',quality==='low'?0:1);
   g.drawArrays(g.TRIANGLES,0,3);this.stats.draws++;this.frame++;
  }
@@ -1202,6 +1201,25 @@ window.FractureCompat=FractureCompat;
    architectural state on each side of the fracture. All geometry is primitive mesh
    composition, material variation, world-space parallax and seeded detailing. */
 const FR_ART_MOTION=new WeakMap();
+// Mask overlapping structural runs at the same height, without touching the
+// collider data. Shared footing owns the overlap, then the earlier authored run.
+function frRenderSupports(supports){
+ return supports.flatMap((o,i)=>{
+  if(o.gate)return [o];
+  const rank=(o.mask??3)===3?1:0;
+  let spans=[[o.x,o.x+o.w]];
+  for(let j=0;j<supports.length&&spans.length;j++){
+   if(i===j)continue;
+   const p=supports[j],other=(p.mask??3)===3?1:0;
+   if(p.gate||other<rank||other===rank&&j>i||Math.abs(p.y-o.y)>.0015||(p.h>=1)!==(o.h>=1))continue;
+   const left=p.x,right=left+p.w;
+   if(left>=o.x+o.w-.0001||right<=o.x+.0001)continue;
+   spans=spans.flatMap(([x,y])=>left>=y||right<=x?[[x,y]]:[[x,Math.max(x,left)],[Math.min(y,right),y]]).filter(([x,y])=>y-x>.055);
+  }
+  if(spans.length===1&&spans[0][0]===o.x&&spans[0][1]===o.x+o.w)return [o];
+  return spans.map(([x,y])=>({...o,x,w:y-x}));
+ });
+}
 function buildArt(room,phase){
  'use strict';
  const A=[], motion=[], q=phase?1:0,W=room.w||50, id=room.id|0, theme=([0,1,2,2,5,5,3,3,4,4,2,3][id]??room.theme)|0,PI=Math.PI,TAU=PI*2,rand=(i)=>{
@@ -1327,8 +1345,10 @@ function buildArt(room,phase){
     for(let j=0;j<n;j++){
       const x=-42+j*step,X=x+step,lo=route(x),hi=route(X),bottom=Math.min(lo,hi),delta=Math.abs(lo-hi),D=plane===2?1.9:1.31;
       const m=plane===2?6:6,A=x+step*.50;
-      b(A,(bottom-22)*.5,z0,step+.039,bottom+22,D,line[j%6<2?2:0],0,m);
-      if(delta>.018)wedge(A,bottom+delta*.5,z0,step+.026,delta+.05,D,plane===0&&j%4===0?line[1]:line[j%6<2?2:0],0,m,0,hi>=lo?0:PI);
+      // Butt the ridge sections rather than overlap equal-depth faces. The sloped
+      // cap is set back in Z while keeping its small vertical overlap, so there is no crack.
+      b(A,(bottom-22)*.5,z0,step,bottom+22,D,line[j%6<2?2:0],0,m);
+      if(delta>.018)wedge(A,bottom+delta*.5,z0-.065,step,delta+.05,D,plane===0&&j%4===0?line[1]:line[j%6<2?2:0],0,m,0,hi>=lo?0:PI);
       if(plane!==2&&j%5===2&&bottom>7){
        wedge(A,bottom-.02,z0+1.03,step*.92,Math.min(delta+.12,1.62),.31,line[1],0,6,0,hi>=lo?0:PI);
       }
@@ -1387,11 +1407,11 @@ function buildArt(room,phase){
  function foundations(){
    const front=q?['#343647','#454758','#5f5964','#8b7e81','#292b3d']:['#35473b','#4a5943','#61694e','#9b956e','#28372f'];
    // Ground the actual collision slab; raised platforms are deliberately airy.
-   const solid=(room.plats||[]).filter(p=>!p.one&&p.h>1.55&&((p.mask||3)&(1<<q)));
+   const solid=frRenderSupports((room.plats||[]).filter(p=>!p.one&&p.h>1.55&&((p.mask||3)&(1<<q))));
    for(const p of solid){
     const top=p.y-p.h-.02,l=p.x,r=p.x+p.w,u=p.w*.5;
-    B(l+u,top-.42,-.54,p.w+.13,.84,3.15,front[0]);
-    B(l+u,top-.14,1.05,p.w+.20,.26,.28,front[2]);
+    B(l+u,top-.42,-.54,p.w-.027,.84,3.15,front[0]);
+    B(l+u,top-.14,1.08,p.w-.015,.26,.28,front[2]);
     B(l+u,top-.93,.96,p.w-.1,.25,.22,front[4]);
     B(l+u,top-2.57,-1.13,p.w-.08,3.2,2.28,front[4]);
     for(let j=0;j<Math.max(1,Math.ceil(p.w/2.56));j++){
@@ -1590,7 +1610,7 @@ function buildArt(room,phase){
      if(i%3!==1)arch(X+.12,y+3.12,z0,3.63,1.39,.79,2,.04,PI-.03,11);
      if(i>=4&&i<=6){
        for(let j=0;j<5;j++)B(X+.74,y+.88+j*.61,z0+.79,3.35,.12,.31,5,0,1);
-       for(let j=0;j<9;j++){const r=rand(i*13+j*44);B(X-.67+r*2.36,y+1.07+(j%5)*.61,z0+1.09,.21+r*.19,.4,.47,j%3?4:6,0,1);}
+       for(let j=0;j<9;j++){const r=rand(i*13+j*44);B(X-.67+r*2.36,y+1.07+(j%5)*.61,z0+1.09+j*.018,.21+r*.19,.4+j*.007,.47,j%3?4:6,0,1);}
      }
    }
    const fork=[[-1.6,-3.7,1.56,3.41],[-.91,-1.29,1.33,3.07],[-.31,.65,1.12,2.46],[.47,3.39,.72,2.49],[.26,5.33,.42,2.07],[-.57,7.34,.2,1.45],[-1.77,9.46,-.19,1.04],[-2.4,11.42,-.47,.72],[-1.71,13.35,-.87,.49]];
@@ -2129,15 +2149,112 @@ function ik(a,b,l1,l2,flip=1){
 }
 const IRON='#262a31',UNDER='#273235',CERAMIC='#c2ab82',GLOVE='#435150',BRASS='#997a53',GILT='#c6a166',RUST='#963e31',POME='#71342e',HEM='#c16f52',CAPE='#692c2b',INK='#1f2c32',VENT='#444042',CRACK='#24343b';
 const phaseC=(ph)=>ph===1||ph==='hollow'?'#93c7fa':'#e7b968';
-const stridePose=[
- [.245,.061,-.019,-.24,.099],[.105,.061,-.034,-.111,.108],[-.035,.062,-.013,.062,.103],[-.175,.072,.018,.257,.12],
- [-.308,.138,.046,.365,.148],[-.121,.317,.073,.202,.123],[.115,.301,.060,.009,.098],[.246,.142,.016,-.174,.100]
-];
-// Heel strike, load, passing, toe-off, heel lift, swing, recovery, approach.
-// The first coordinate stays linear through ground contact; raised poses ease between joint targets.
-function cycle(u){
- const k=fmod(u,TAU)*8/TAU,i=Math.floor(k),a=stridePose[i],b=stridePose[(i+1)%8],v=k-i;
- return a.map((z,n)=>lerp(z,b[n],n===0&&i<3?v:ease(v)));
+// Presentation-only gait tracking. Feet lock in world space during support, and inherit
+// support motion rather than the character velocity. Multiple reality passes share one pose.
+let motionFrame=null;
+const damp=(n,v,dt,time)=>lerp(n,v,1-Math.exp(-dt/time));
+const inv=(x,z,a)=>[x*Math.cos(a)-z*Math.sin(a),z*Math.cos(a)+x*Math.sin(a)];
+const yawVec=(x,z,a)=>[x*Math.cos(a)+z*Math.sin(a),z*Math.cos(a)-x*Math.sin(a)];
+const sign=n=>n<0?-1:1;
+function motionBasis(y,M){return M.yaw+lerp(M.hipTwist,M.chestTwist,ease(clamp((y-.65)/.60)));}
+function humanRig(out,p,M){
+ const z=p.z??.14, pt=([x,y,d])=>{const v=yawVec(x,d,motionBasis(y,M));return [p.x+v[0],p.y+y,z+v[1]];};
+ const transform=(rz,ry,rx,y)=>{
+  const a=motionBasis(y,M),sa=Math.sin(a),ca=Math.cos(a),sy=Math.sin(ry),cy=Math.cos(ry),sz=Math.sin(rz),cz=Math.cos(rz),sx=Math.sin(rx),cx=Math.cos(rx);
+  const C0=[cz*cy,sz*cy,-sy],C1=[cz*sy*sx-sz*cx,sz*sy*sx+cz*cx,cy*sx],C2=[cz*sy*cx+sz*sx,sz*sy*cx-cz*sx,cy*cx];
+  return [Math.atan2(C0[1],ca*C0[0]+sa*C0[2]),Math.asin(clamp(sa*C0[0]-ca*C0[2],-1,1)),Math.atan2(-sa*C1[0]+ca*C1[2],-sa*C2[0]+ca*C2[2])];
+ };
+ return {
+  mesh:(sh,x,y,d,w,h,dd,col,rz=0,mat=0,rx=0,ry=0)=>{
+   const [zz,yy,xx]=transform(rz,ry,rx,y);draw(out,sh,...pt([x,y,d]),w,h,dd,col,zz,mat,xx,yy);
+  },
+  part:(A,B,sh,w,d,col,mat=0)=>{
+   const a=pt(A),b=pt(B),x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],xy=Math.hypot(x,y),l=Math.hypot(xy,z);if(l<.005)return;
+   draw(out,sh,...mix(a,b,.5),w,l,d,col,-Math.atan2(x,y),mat,Math.atan2(z,xy));
+  }
+ };
+}
+function motionPose(p,t){
+ const m=p.motion||{}, vx=p.vx||0, vy=p.vy||0, f=sign(p.face);
+ const ground=Boolean(p.ground??p.grounded), supportVX=ground?(m.supportVX??p.groundVX??0):0;
+ const speed=Math.abs(vx), stride=clamp(m.stride??(speed/6.5));
+ const age=Number.isFinite(m.gait)?m.gait:Number.isFinite(p.walk)?p.walk:t*12;
+ let F=motionFrame, dt=F?t-F.t:0;
+ const reset=!F||F.key!==p.visualKey||dt<-.00001||dt>.19||Math.abs(p.x-F.x)>1.65||Math.abs(p.y-F.y)>1.6;
+ if(!reset&&Math.abs(dt)<.000001&&F.x===p.x&&F.y===p.y&&F.vx===vx&&F.vy===vy&&F.face===f&&F.ground===ground&&F.age===age)return F;
+ if(reset){dt=0;motionFrame=F={feet:[{},{}],r:0,land:0,launch:0,air:0,rear:0,tip:0,dx:0,stop:0};}
+ else dt=clamp(dt,0,.058);
+ const wasGround=F.ground??ground,newlyLanded=ground&&!wasGround,takeoff=!ground&&wasGround;
+ const contact=Math.sin(age), doubleContact=Math.cos(age*2+.16);
+ const turn=clamp(m.turn??f,-1,1), aim=p.attack>0?lerp(turn,f,.77):turn;
+ const targetYaw=PI*.5*(1-aim);
+ F.yaw=reset?targetYaw:damp(F.yaw,targetYaw,dt,Math.abs(targetYaw-F.yaw)>.48?.048:.033);
+ F.r=reset?stride:damp(F.r,stride,dt,stride>F.r?.070:.103);
+ F.land=Math.max(m.land??0,newlyLanded?clamp(Math.abs(F.vy||0)/10,.21,1):F.land*Math.exp(-dt/.075));
+ F.launch=Math.max(m.launch??0,m.takeoff?clamp(m.takeoff/.14):0,takeoff?clamp(vy/10.8,.34,1):F.launch*Math.exp(-dt/.048));
+ F.air=reset?+!ground:damp(F.air,+!ground,dt,ground?.035:.045);
+ const quick=clamp((p.dash||0)/.145), skid=clamp(m.skid??(m.mode==='brake'?.6:0));
+ const ax=Number.isFinite(m.ax)?m.ax:dt>.002?clamp((vx-(F.vx??vx))/dt,-48,48):0;
+ const tilt=clamp((m.lean??.57*vx/6.5)*f+.32*ax*f/48,-1,1), bodyload=clamp(F.land*1.12);
+ const ath=clamp(Math.abs(vy)/12), rising=clamp((vy+1.5)/8), falling=clamp((-vy-.6)/9), apex=(1-ath)*F.air;
+ const running=ground&&(speed>.23||Math.abs(m.intent||0)>.1), braking=ground&&((m.intent??sign(vx))===0||m.mode==='brake'||skid>.32);
+ F.stop=running?Math.max(0,F.stop-dt*6):clamp(F.stop+dt*5.4);
+ const wiggle=.020*Math.sin(t*2.45)+.009*Math.sin(t*4.65+1.2);
+ const load= - .043*(1+doubleContact)*.5*F.r*(1-F.air) - .14*bodyload + .062*F.launch + .024*wiggle;
+ const hipTwist=F.r*.177*contact*(1-F.air)+.055*tilt+skid*.117*f;
+ const chestTwist= -F.r*.255*Math.sin(age+.50)*(1-F.air)-.044*tilt+.096*skid*f;
+ F.hipTwist=reset?hipTwist:damp(F.hipTwist,hipTwist,dt,.045);
+ F.chestTwist=reset?chestTwist:damp(F.chestTwist,chestTwist,dt,.04);
+ const counter=.46*F.r*Math.sin(age-.28)*(1-F.air), lift=.12*F.r*Math.sin(age-.73)*(1-F.air);
+ const contacts=[],z0=p.z??.14;
+ for(let i=0;i<2;i++){
+  const ft=F.feet[i],side=i===0?1:-1,u=fmod(age/TAU+i*.50,1),stance=u<=.526;
+  const v=clamp((u-.526)/.474),extent=lerp(.168,.296,F.r);
+  const sk=stance?lerp(extent,-extent,u/.526):lerp(-extent,extent+F.r*.045,ease(v));
+  const h=stance?0:Math.sin(v*PI)**1.31*(.070+F.r*.245), fwd=lerp(side*.071,sk,F.r+(1-F.r)*.35);
+  const apexNear=[.141+apex*.135+F.launch*.126,.092+apex*.288+rising*.172, .132];
+  const apexFar=[-.161-apex*.103-F.launch*.229,.079+rising*.224+apex*.251,-.133];
+  const ext=i===0?[.089,.077,.123]:[-.112,.091,-.131],wall=(p.wall||0)&&F.air>.26;
+  let inair= i===0?mix(ext,apexNear,clamp(.51+apex*.39+rising*.4)):mix(ext,apexFar,clamp(.46+apex*.52+rising*.43));
+  inair[0]+=falling*(i===0?.105:-.038)-quick*(i===0?.414:.43);
+  inair[1]+=quick*(i===0?.17:.24);
+  if(wall){inair=i===0?[.236,.299,.107]:[-.051,.112,-.138];}
+  const neutral=[side*.068,.066,side*.130],grow=braking?F.stop:0;
+  let l=mix([fwd,.066+h,side*(.130+.010*F.r)],neutral,grow);
+  l=mix(l,inair,F.air);
+  const world=yawVec(l[0],l[2],motionBasis(l[1],F)), target=[p.x+world[0],z0+world[1]];
+  if(!stance||!ground||F.stop>.63)ft.released=false;
+  let plant=ground&&((running&&stance&&!ft.released)||!running&&F.stop>.63);
+  if(!reset&&ft.pin&&plant){
+   ft.pin[0]+=supportVX*dt;
+   // If the stance can no longer be reached during a rapid pivot, lift it early.
+   // Never drag an allegedly planted foot laterally in order to fit the body rig.
+   if(running&&Math.hypot(ft.pin[0]-p.x,ft.pin[1]-z0)>.47){
+    ft.released=true;ft.catch=.045;plant=false;
+   }
+  } else if(plant)ft.pin=target.slice();
+  if(!plant)ft.pin=null;
+  ft.catch=Math.max(0,(ft.catch||0)-dt);
+  let xz;
+  if(ft.pin)xz=ft.pin.slice();
+  else if(ft.world&&ground){xz=mix(ft.world,target,1-Math.exp(-dt/(running?.040:.078)));}
+  else xz=target;
+  const footY=plant?.066:l[1]+(ft.released?.066-Math.min(.044,ft.catch):0);
+  const tau=motionBasis(footY,F), local=inv(xz[0]-p.x,xz[1]-z0,tau);
+  const toeGround=stance&&u>.38?Math.sin(clamp((u-.38)/.146)*PI*.5)*.29:stance?0:-.30*Math.sin(PI*v);
+  const toe=lerp(toeGround, i===0?lerp(.31,-.37,rising):lerp(.24,.46,rising),F.air);
+  contacts.push({p:[local[0],footY,local[1]],toe,anchor:ft.pin?.slice()||null});
+  ft.world=xz;ft.phase=u;
+ }
+ const liftAir=rising*.04+apex*.045-falling*.027;
+ const spine= .080*F.r+.034*tilt+.095*quick-.13*F.land-.1*skid;
+ const sway= .047*contact*F.r*(1-F.air);
+ // Damped cloth lag follows support compression, momentum and torso swing, not a separate periodic bob.
+ const wanted=clamp(speed*.071+Math.abs(vy)*.029+quick*.38);
+ const lag=reset?wanted:damp(F.rear,wanted,dt,ground?.093:.14);
+ F.tip=reset?wanted:damp(F.tip,lag,dt,.12); F.rear=lag;
+ Object.assign(F,{key:p.visualKey,x:p.x,y:p.y,t,vx,vy,face:f,ground,age,load,spine,sway,wiggle,contacts,counter,lift,Fair:F.air,apex,falling,rising,quick,cloth:lag,clothTip:F.tip,liftAir,turn,skid});
+ return F;
 }
 function keys(t,k){
  for(let i=1;i<k.length;i++){if(t<=k[i][0]){let v=clamp((t-k[i-1][0])/(k[i][0]-k[i-1][0]));return k[i-1].slice(1).map((z,j)=>lerp(z,k[i][j+1],ease(v)));}}
@@ -2154,12 +2271,13 @@ function leg(m,hip,ankle,far, toe=0){
  const knee=ik(hip,ankle,.337,.345,1), z=ankle[2],k=mix(hip,knee,.27),l=mix(knee,ankle,.89);
  m.part(hip,knee,'bevel',far?.176:.194,.191,far?'#47463b':'#59533e');
  m.part(k,mix(hip,knee,.81),'bevel',.151,.205,far?'#6b6147':'#837054');
- joint(m,knee,1,!far);
+ m.mesh('sphere',knee[0],knee[1],knee[2],.169,.137,.176,far?'#414136':'#514537',0);
+ if(!far){const b=mix(knee,ankle,.13);m.mesh('bevel',b[0]+.015,b[1],b[2]+.082,.116,.047,.032,'#8a7352',-.16);m.mesh('bevel',b[0]+.014,b[1]+.002,b[2]+.101,.046,.021,.016,GILT,-.17,1);}
  m.part(knee,ankle,'bevel',.127,.153,IRON,1);
  const aa=mix(knee,ankle,.24),ab=mix(knee,ankle,.79);aa[2]+=far?.012:.061;ab[2]+=far?.012:.061;
  m.part(aa,ab,'bevel',far?.126:.156,.075,far?'#75725d':CERAMIC);
  m.mesh('bevel',l[0],l[1],l[2]+.013,.163,.081,.167,UNDER,.04,1);
- const dx=ankle[0]+.059,dy=Math.max(.057,ankle[1]-.020)+Math.sin(toe)*.018;
+ const dx=ankle[0]+.059,dy=Math.max(.060+Math.abs(Math.sin(toe))*.124,ankle[1]-.008);
  m.mesh('bevel',dx,dy,z,.262,.108,.215,far?'#343a3b':'#3e4644',toe,1);
  m.mesh('wedge',dx+.075,dy+.025,z,.128,.073,.183,far?'#5c5542':'#897752',toe,1,0,Math.PI*.5);
  m.mesh('bevel',dx+.019,dy-.041,z,.239,.026,.203,IRON,toe,1);
@@ -2204,36 +2322,28 @@ function arm(m,shoulder,hand,far,phase,blade=null,using=0){
  }
 }
 function drawDrifter(out,p,t=0,phase=0){
- const f=p.face<0?-1:1,m=rig(out,p.x,p.y,p.z??.14,f),ground=p.ground??p.grounded??false;
- const speed=Math.abs(p.vx||0),seek=clamp(speed/6.5),age=Number.isFinite(p.walk)?p.walk:t*12;
- const [fx,fy,bobArm,arc,incline]=cycle(age),[bx,by]=cycle(age+PI);
- const airborne=!ground,v=p.vy||0,rising=v>.14,quick=clamp((p.dash||0)/.145),hang=!!p.wall&&airborne,using=clamp((p.using||0)/.22);
- const stagger=clamp(((p.hit||0)-.75)/.30), land=clamp((p.landing||p.land||0)*8.5), breathing=Math.sin(t*2.8)*.013;
+ const M=motionPose(p,t),m=humanRig(out,p,M),ground=M.ground,speed=Math.abs(p.vx||0),seek=M.r,age=M.age;
+ const airborne=!ground,v=p.vy||0,rising=v>.14,quick=M.quick,hang=!!p.wall&&airborne,using=clamp((p.using||0)/.22);
+ const stagger=clamp(((p.hit||0)-.75)/.30), breathing=M.wiggle;
  const combo=(p.combo||0)%3,attacking=(p.attack||0)>0,elapsed=clamp(.28-(p.attack||0),0,.28);
  const [sx,sy,lean,crouch,angle,trail]=attacking?keys(elapsed,bladePose[combo]):[0,0,0,0,-.89,0];
- const guard=using*.22, sprint=seek*seek*.078, tuck=airborne?clamp(1-Math.abs(v)/11):0;
- const bob=ground?breathing+(bobArm-breathing)*seek-land*.081:(rising?-.022:.007)-tuck*.053;
- const hip=[-.026+incline*seek*.26+quick*.077-stagger*.097+lean*.29,.709+bob+crouch,0],
-  head=[.014+sprint+quick*.13-stagger*.123+lean*.61,.709+bob+crouch+.655+using*.019,.048],
-  chest=[.007+sprint+quick*.104-stagger*.076+lean*.67,.709+bob+crouch+.296,.020],
-  shoulderF=[chest[0]-.034,chest[1]+.153,.193],shoulderB=[chest[0]+.032,chest[1]+.126,-.174];
- const near=[lerp(.068,fx,seek),lerp(.061,fy,seek),.123],far=[lerp(-.091,bx,seek),lerp(.061,by,seek),-.119];
- if(airborne){
-  const compressed=[.184+tuck*.055,.225+tuck*.168,.132], extended=[.264,.117,.122];
-  const front=hang?[.282,.312,.151]:rising?compressed:mix(extended,compressed,tuck*.72);
-  const back=hang?[.017,.391,-.132]:rising?[-.210,.336+tuck*.053,-.125]:mix([-.265,.169,-.122],[-.158,.324,-.128],tuck*.98);
-  for(let k=0;k<3;k++){near[k]=front[k];far[k]=back[k];}
- }
- if(quick){near[0]=lerp(near[0],-.177,quick);far[0]=lerp(far[0],-.46,quick);near[1]+=quick*.135;far[1]+=quick*.198;}
- const handBack=[-.125-arc*seek*.60-quick*.147-lean*.31,chest[1]-.256+(airborne?.09+tuck*.12:0)+Math.abs(lean)*.44,-.176];
- const handFront=[.063+arc*seek*.68+sx+guard,chest[1]-.259+sy+(rising&&airborne?.099+tuck*.071:0)+using*.192,.197+trail*.052];
- if(hang&&!attacking){handFront[0]=.366;handFront[1]=chest[1]+.221;handBack[0]=.052;handBack[1]=chest[1]-.003}
- if(stagger){handFront[0]-=stagger*.205;handFront[1]+=stagger*.29;handBack[0]-=stagger*.119;}
- const cloth=clamp(seek*.49+quick*.52+(airborne?.15:0)+Math.abs(v)*.021),rear=-.25-.46*cloth;
- const anchor=[chest[0]-.181,chest[1]+.125,.163];
- const tail=[rear+Math.sin(t*6+age*.22)*.052-lean*.38,chest[1]-.40+cloth*.57+Math.abs(lean)*.22,.162+cloth*.095];
+ const guard=using*(attacking?.028:.205), bob=M.load+M.liftAir*M.air, torsoSet=M.spine;
+ const hip=[-.029+M.sway+quick*.061-stagger*.109+lean*.27,.711+bob+crouch,.011*Math.sin(age)*seek];
+ const chest=[hip[0]+.029+torsoSet+.64*lean,.996+bob*.77+crouch*.79+breathing*.37,.025-.010*Math.sin(age)*seek];
+ const head=[chest[0]+.028+quick*.064-stagger*.041+lean*.24,1.361+bob*.56+crouch*.49+using*.013,-.007];
+ const shoulderF=[chest[0]-.015,chest[1]+.143+M.lift*.015,.199],shoulderB=[chest[0]+.034,chest[1]+.129-M.lift*.035,-.177];
+ const [near,far]=M.contacts.map(v=>v.p);
+ const counter=M.counter, iAir=M.air, tuck=M.apex;
+ const sway=hip[0]*.34;
+ const handBack=[-.121-counter*.68-quick*.157-lean*.56+sway,chest[1]-.197+iAir*(.047+tuck*.143)+M.launch*.084+Math.abs(lean)*.49,-.170-counter*.061-tuck*.061];
+ const handFront=[.081+counter*.65+sx+guard+.046*M.land+sway,chest[1]-.234+sy+iAir*(M.rising*.145+.112*tuck)+using*.184,.197+trail*.052+tuck*.038];
+ if(hang&&!attacking){handFront[0]=.352;handFront[1]=chest[1]+.194;handBack[0]=.013;handBack[1]=chest[1]-.047}
+ if(stagger){handFront[0]-=stagger*.183;handFront[1]+=stagger*.30;handBack[0]-=stagger*.136;}
+ const cloth=M.cloth, rear=-.235-.56*cloth;
+ const anchor=[chest[0]-.186,chest[1]+.125,.164];
+ const tail=[rear+Math.sin(t*5.5+age*.18)*(.019+.035*cloth)-lean*.40,chest[1]-.447+cloth*.62+Math.abs(lean)*.27-.07*M.land,.165+cloth*.103+.033*Math.sin(t*5.1)];
  m.part([anchor[0],anchor[1],anchor[2]-.29], [tail[0]+.037,tail[1]-.14,tail[2]-.34],'wedge',.324,.115,CAPE);
- leg(m,[hip[0]-.033,hip[1]-.027,-.109],far,true,rising&&airborne?.34:-.06);
+ leg(m,[hip[0]-.063,hip[1]-.025,-.120],far,true,M.contacts[1].toe);
  arm(m,shoulderB,handBack,true,phase);
  m.mesh('bevel',hip[0],hip[1]+.028,-.008,.312,.238,.357,UNDER,-.11*seek,0);
  m.mesh('bevel',hip[0]-.032,hip[1]+.005,.136,.265,.168,.133,'#6a5943',-.15,1);
@@ -2247,13 +2357,16 @@ function drawDrifter(out,p,t=0,phase=0){
  m.mesh('bevel',hip[0]+.06,hip[1]+.098,.243,.085,.082,.036,GILT,.12,1);
  m.mesh('bevel',hip[0]-.118,hip[1]-.035,.217,.113,.135,.112,'#8b613d',-.16,0);
  m.mesh('bevel',hip[0]-.118,hip[1]+.017,.276,.107,.035,.019,'#bf956a',-.16,0);
- leg(m,[hip[0]+.044,hip[1]-.02,.110],near,false,airborne?(rising?-.43:.2):(seek>0.12?Math.sin(age)*.18:0));
+ leg(m,[hip[0]+.052,hip[1]-.024,.120],near,false,M.contacts[0].toe);
  m.mesh('bevel',chest[0]-.102,chest[1]+.114,.045,.328,.173,.431,RUST,.196,0);
  m.mesh('bevel',chest[0]-.082,chest[1]+.201,.077,.277,.081,.351,HEM,.10,0);
  m.mesh('wedge',chest[0]+.077,chest[1]+.080,.18,.223,.244,.134,POME,.34,0,0,-.20);
- m.part(anchor,tail,'bevel',.257,.089,RUST);
+ const fold=mix(anchor,tail,.43);fold[2]+=.054+cloth*.039;
+ m.part(anchor,fold,'bevel',.235,.065,RUST);
+ m.part(fold,tail,'leaf',.272,.076,RUST);
+ m.part([anchor[0]+.043,anchor[1]-.021,anchor[2]-.093],[tail[0]+.085,tail[1]-.057,tail[2]-.069],'leaf',.146,.066,POME);
  m.part([anchor[0]-.064,anchor[1]-.071,anchor[2]+.037],[tail[0]-.046,tail[1]-.026,tail[2]+.041],'bevel',.041,.022,HEM);
- const flap=[tail[0]-.125-Math.sin(t*5.1+age)*(.023+cloth*.048),tail[1]-.141+cloth*.14,tail[2]-.012];
+ const flap=[tail[0]-.12-.104*M.clothTip-Math.sin(t*4.4+age*.21)*(.020+cloth*.046),tail[1]-.14+M.clothTip*.18-.025*M.land,tail[2]-.012+.053*Math.sin(t*4.9+1.2)*M.clothTip];
  m.part(tail,flap,'wedge',.239,.101,CAPE);
  m.part([tail[0]+.081,tail[1]+.017,tail[2]-.19],[flap[0]+.047,flap[1]-.037,flap[2]-.23],'wedge',.145,.117,POME);
  // Exposed hem saddlestitch and a tiny snap brighten the red shape without an outline shader.
@@ -2502,7 +2615,7 @@ function drawEnemy(out,e,t=0,phase=0){
   default:return keeper(out,e,t,phase);
  }
 }
-return {drawDrifter,drawEnemy};
+return {drawDrifter,drawEnemy,pose:motionPose};
 })();
 function drawDrifter(out,p,t,phase){return FractureActors.drawDrifter(out,p,t,phase);}
 function drawEnemy(out,e,t,phase){return FractureActors.drawEnemy(out,e,t,phase);}
@@ -2797,8 +2910,15 @@ window.FractureAudio=FractureAudio;
 const STEP=1/60, RUN=6.5, ACCEL=48, AIR=39, GRAVITY=35, JUMP=10.8, WALL_JUMP=10.7,
       MAX_FALL=20, COYOTE=6, BUFFER=6, DASH_SPEED=15.8, DASH_TIME=.23,
       PLAYER_HALF=.33, PLAYER_H=1.55, SHIFT_COOLDOWN=.28, ANCHOR_TIME=4.5, CONVERGENCE_TIME=7, CONVERGENCE_RADIUS=16;
+// Motion presentation runs alongside the mechanics. None of these values feed
+// collision, velocity, phase, attack timing, or authored jump windows.
+const FR_MOTION_LAND=.18, FR_MOTION_JUMP=.14, FR_MOTION_RAD_PER_METRE=5.6;
 const clamp=(a,l,h)=>Math.max(l,Math.min(a,h));
 const toward=(x,y,d)=>x<y?Math.min(x+d,y):Math.max(x-d,y);
+function motionSeed(){
+ return {mode:'idle',gait:0,stride:0,lean:0,turn:1,intent:0,landing:0,land:0,takeoff:0,launch:0,skid:0,impact:0,
+         travel:0,contact:0,surface:'stone',ax:0,supportVX:0,supportVY:0};
+}
 const phaseHas=(mask,phase)=>((mask??3)&(1<<phase))!==0;
 const overlaps=(l,b,r,t,x,y,w,h)=>r>x+1e-5&&l<x+w-1e-5&&t>y-h+1e-5&&b<y-1e-5;
 const AV={
@@ -2827,7 +2947,7 @@ class FractureGame {
  get room(){return ROOMS[this.r]}
  spawn(r,at,phase,reset=false){
   this.r=r;this.phase=phase;const s=at||this.room.start;
-  this.p={x:s[0],y:s[1],vx:0,vy:0,face:1,ground:false,wall:0,walk:0,attack:0,hit:0,dash:0,using:0,groundID:null,groundVX:0,groundVY:0,hp:5,coyote:0,buffer:0,airDash:true,combo:0};
+  this.p={x:s[0],y:s[1],vx:0,vy:0,face:1,ground:false,wall:0,walk:0,attack:0,hit:0,dash:0,using:0,groundID:null,groundVX:0,groundVY:0,hp:5,coyote:0,buffer:0,airDash:true,combo:0,motion:motionSeed()};
   this.anchor=null;this.con=0;this.pendingCon=false;this.field=null;this.cd=0;this.shiftBuffer=0;this.shiftCount??=0;this.sinceHit=0;this.halt=0;this.death=0;this.wave=null;this.denied=0;this.dashBypass=null;this.shake=0;this.fx=[];this.fronts=[];this.relay=null;this.frozenInput=new Set();this.recoveryKeys=new Set();this.platMotion=new Map();this.mixSeed=246471+913*r;this.nodes=this.room.nodes||[];
   this.enemies=(this.room.enemies||[]).map((e,i)=>{const d=BOSS[e.type]||MINOR[e.type]||MINOR.keeper;return {...e,...d,ox:e.x,oy:e.y,home:e.x,maxHp:d.hp,id:r+':'+i,vx:0,face:-1,hit:0,wind:0,attack:0,rest:.8+i*.13,stage:0,active:false,dead:this.bosses[e.type]||this.defeated[r+':'+i]||false,spent:false,window:0,cycle:0}});
   this.cam={x:clamp(s[0]+4,5,Math.max(5,this.room.w-4)),y:Math.max(2.6,s[1]+2.65)};this.enterTime=this.time;this.generation++;this.lastSurface='stone';this.lastTune=0;
@@ -3031,6 +3151,31 @@ class FractureGame {
    }
   }
  }
+ motionFrame(p,dt,intent,previousVX,localDX,groundBefore,landed,impact,jumped){
+  const m=p.motion,speed=Math.abs(p.vx),oldContact=Math.floor(m.gait/Math.PI);
+  const braking=p.ground&&speed>1.45&&(intent===0||intent*p.vx<0);
+  m.intent=intent;
+  m.ax=clamp((p.vx-previousVX)/dt,-76,76);
+  m.turn=toward(m.turn,p.face,dt*18);
+  m.lean=toward(m.lean,clamp(p.vx/RUN*.79+m.ax*.0031,-1,1),dt*7.25);
+  m.stride=toward(m.stride,p.ground&&p.dash<=0&&p.hit<=0?clamp(speed/RUN,0,1):0,dt*(p.ground?8.5:6.7));
+  m.skid=toward(m.skid,braking?clamp(speed/RUN,0,1):0,dt*(braking?16:7.6));
+  m.landing=Math.max(0,m.landing-dt);m.takeoff=Math.max(0,m.takeoff-dt);
+  if(jumped)m.takeoff=FR_MOTION_JUMP;
+  if(landed&&!groundBefore&&impact>1.65){m.impact=impact;m.landing=FR_MOTION_LAND;}
+  if(!m.landing)m.impact=0;
+  m.land=m.landing/FR_MOTION_LAND*clamp(m.impact/10.5,0,1);
+  m.launch=m.takeoff/FR_MOTION_JUMP;
+  m.supportVX=p.ground?p.groundVX:0;m.supportVY=p.ground?p.groundVY:0;
+  if(landed)m.surface=landed.move||landed.anchor?'metal':this.room.theme===1?'moss':this.room.theme===2?'wet':this.room.theme===3?'metal':'stone';
+  if(p.ground&&groundBefore&&p.dash<=0&&p.hit<=0){
+   const meters=Math.abs(localDX);m.travel+=meters;m.gait+=meters*FR_MOTION_RAD_PER_METRE;
+  }
+  const contact=Math.floor(m.gait/Math.PI);
+  m.contact=contact%2;
+  if(contact!==oldContact&&speed>1.2&&m.landing<.115)this.sound('step',{strength:.30+.13*m.stride,surface:m.surface,pan:p.face*.13+(m.contact?-.045:.045)});
+  m.mode=p.dash>0?'dash':p.hit>.70?'hurt':p.ground?(braking?'brake':speed>.30?'run':'idle'):(p.wall&&p.vy<0?'wall':p.vy>.20?'rise':'fall');
+ }
  step(keys=this.keys){
   this.keys=keys;
   // A held key that caused a fall shouldn't immediately do it again after retry.
@@ -3045,7 +3190,7 @@ class FractureGame {
   }
   if(this.halt>0){for(const k of keys)if(!this.prevKeys.has(k))this.frozenInput.add(k);this.halt--;this.time=timeWas;return}
   const just=k=>(keys.has(k)&&!this.prevKeys.has(k))||this.frozenInput.has(k);
-  const p=this.p,dt=STEP;this.cd=Math.max(0,this.cd-dt);this.denied=Math.max(0,this.denied-dt);this.shake=Math.max(0,this.shake-dt);
+  const p=this.p,dt=STEP,previousVX=p.vx;let jumped=false;this.cd=Math.max(0,this.cd-dt);this.denied=Math.max(0,this.denied-dt);this.shake=Math.max(0,this.shake-dt);
   p.using=Math.max(0,p.using-dt);p.hit=Math.max(0,p.hit-dt);p.attack=Math.max(0,p.attack-dt);p.dash=Math.max(0,p.dash-dt);
   if(this.anchor&&this.anchor.end<=this.time){this.anchor=null;this.sound('deny',.45);}
   if(just('shift'))this.attemptShift();
@@ -3068,7 +3213,7 @@ class FractureGame {
   }
   if(p.buffer>0&&(p.ground||p.coyote>0||p.wall)&&p.dash<=0){
    if(!p.ground&&!p.coyote&&p.wall){p.vx=-p.wall*7.2;p.face=-p.wall;p.vy=WALL_JUMP;p.wallLock=.13}else{p.vy=JUMP+(p.groundVY||0);p.vx+=p.groundVX||0}
-   p.ground=false;p.groundID=null;p.groundVX=0;p.groundVY=0;p.coyote=0;p.buffer=0;this.sound('jump',.8);
+   p.ground=false;p.groundID=null;p.groundVX=0;p.groundVY=0;p.coyote=0;p.buffer=0;jumped=true;this.sound('jump',.8);
   }
   p.wallLock=Math.max(0,(p.wallLock||0)-dt);
   if(p.dash<=0){if(p.wallLock<=0)p.vx=toward(p.vx,d*RUN,(p.ground?ACCEL:AIR)*dt);
@@ -3091,11 +3236,12 @@ class FractureGame {
    if(p.vy<=0&&oldY>=o.y-.095&&ny<=o.y&&(!landed||o.y>landed.y)){ny=o.y;landed=o}
    else if(p.vy>0&&!o.one&&oldY+PLAYER_H<=o.y-o.h+.025&&ny+PLAYER_H>o.y-o.h){ny=Math.min(ny,o.y-o.h-PLAYER_H);p.vy=0}
   }
+  const impact=landed?Math.max(0,(landed.vy||0)-p.vy):0;
   if(landed){if(!wasGround&&p.vy<-4.5){this.sound('land',clamp(-p.vy/12,.4,1.05));this.burst(p.x,landed.y+.03,'#c0b298',5,1.25)}p.vy=0;p.ground=true;p.groundID=landed.id;p.groundVX=landed.vx;p.groundVY=landed.vy;p.airDash=true}
   else {p.ground=false;p.groundID=null;}
   p.y=ny;
   p.walk+=Math.abs(p.x-oldX)*5.6;
-  if(p.ground&&Math.floor(p.walk/Math.PI)!==Math.floor((p.walk-Math.abs(p.x-oldX)*5.6)/Math.PI)&&Math.abs(p.vx)>1.2)this.sound('step',{strength:.40,surface:this.room.theme===1?'moss':this.room.theme===2?'wet':this.room.theme===3?'metal':'stone',pan:p.face*.17});
+  this.motionFrame(p,dt,d,previousVX,p.x-oldX,wasGround,landed,impact,jumped);
   if(p.y<-8.5){this.die();this.prevKeys=new Set(keys);this.frozenInput.clear();return}
   for(const h of this.hazards())if(overlaps(p.x-.26,p.y+.06,p.x+.26,p.y+1.3,h.x,h.y,h.w,h.h))this.hurt(1,p.x<h.x+h.w*.5?-1:1);
   this.combat(dt,just('attack'));
@@ -3139,14 +3285,14 @@ function frStage(g,phase,t,visibleX,gfx=true,drawP=null){
  const box=(x,y,z,sx,sy,sz,c,rz=0,m=0,rx=0,ry=0)=>a.push(['bevel',x,y,z,sx,sy,sz,c,rz,m,rx,ry]);
  const add=(shape,x,y,z,sx,sy,sz,c,rz=0,m=0,rx=0,ry=0)=>a.push([shape,x,y,z,sx,sy,sz,c,rz,m,rx,ry]);
  const range=26;
- for(const o of g.platformPositions(phase)){
+ for(const o of frRenderSupports(g.platformPositions(phase))){
   const x=o.x+o.w*.5, y=o.y;
   if(o.x>visibleX+range||o.x+o.w<visibleX-range)continue;
   if(o.gate){
    const c=o.membrane?'#86cada':q?'#988cac':'#c5a17e';
    for(let i=0;i<6;i++){
      let yy=y-o.h/6*(i+.5);
-     box(x,yy,.04,o.w*.82,o.h/6*.95,1.6,o.membrane?c:base,0,o.membrane?7:0);
+     box(x,yy,.04,o.w*.79,o.h/6*.95,1.6,o.membrane?c:base,0,o.membrane?7:0);
      box(x-o.w*.47,yy,.85,.09,o.h/6*.91,.065,c,0,3);
      box(x+o.w*.46,yy,.85,.07,o.h/6*.91,.06,c,0,1);
    }
@@ -3165,7 +3311,9 @@ function frStage(g,phase,t,visibleX,gfx=true,drawP=null){
   let i0=Math.max(0,Math.floor((left-o.x)/dx)),i1=Math.min(n,Math.ceil((right-o.x)/dx));
   for(let i=i0;i<i1;i++){
    const cx=o.x+(i+.5)*dx;
-   if(o.h<=1)box(cx,y-o.h*.5,lipZ,dx-.025,o.h,thick,base,0,0);
+   // The tread owns the exact collision elevation. Recess the hidden body roof
+   // instead of drawing two color layers on the same plane.
+   if(o.h<=1){const recess=Math.min(.055,o.h*.20);box(cx,y-(o.h+recess)*.5,lipZ,dx-.025,o.h-recess,thick,base,0,0);}
    box(cx,y-.076,lipZ,dx-.035,.152,thick+.075,stone,0,laneMat);
    box(cx,y-.152,lipZ+thick*.5-.012,dx-.045,.055,.064,activeAccent,0,o.mask===1||o.mask===2||o.converge?3:1);
    if(o.h>.8){
@@ -3585,13 +3733,22 @@ function animateArt(list,t,phase){
  return list;
 }
 const lerp=(a,b,t)=>a+(b-a)*t;
+const FR_MOTION_BLEND=['gait','stride','lean','turn','land','takeoff','skid','impact','travel','ax','launch','supportVX','supportVY'];
 function frame(t, keys=liveKeys, blend=1){
  const title=g.mode==='title';const r=g.room;
- const tt=title?t:g.time;const fx=!prefs.motion;
- let cam=g.cam,wave=null,phase=g.phase,drawP=g.p;
+ let tt=title?t:g.time;const fx=!prefs.motion;
+ let cam=g.cam,wave=null,phase=g.phase,drawP={...g.p,visualKey:g.generation};
  if(!title&&prevPose?.gen===g.generation&&blend<1){
    const old=prevPose.p,p=g.p,oldC=prevPose.cam;
-   drawP={...p,x:lerp(old.x,p.x,blend),y:lerp(old.y,p.y,blend),walk:lerp(old.walk,p.walk,blend)};
+   // Render the avatar's inputs on the same interpolated clock as its body
+   // and camera. Collision, buttons and phase decisions still use the tick.
+   tt=lerp(prevPose.time,g.time,blend);
+   drawP={...drawP,x:lerp(old.x,p.x,blend),y:lerp(old.y,p.y,blend),vx:lerp(old.vx,p.vx,blend),vy:lerp(old.vy,p.vy,blend),walk:lerp(old.walk,p.walk,blend)};
+   if(old.motion&&p.motion){
+    drawP.motion={...p.motion};
+    for(const key of FR_MOTION_BLEND)if(Number.isFinite(old.motion[key])&&Number.isFinite(p.motion[key]))
+     drawP.motion[key]=lerp(old.motion[key],p.motion[key],blend);
+   }
    cam={...g.cam,x:lerp(oldC.x,g.cam.x,blend),y:lerp(oldC.y,g.cam.y,blend),zoom:lerp(oldC.zoom??1,g.cam.zoom??1,blend)};
  }
  let focus=[drawP.x,drawP.y+.8,0];
@@ -3619,11 +3776,11 @@ function run(now){
  if(!menuMode&&g.mode==='play'){acc+=Math.min(span,.16);let count=0;
    while(acc>=STEP&&count<9){
      const press=count===0&&edgeQueue.size?new Set([...keys,...edgeQueue]):keys;
-     prevPose={gen:g.generation,p:g.p&&{x:g.p.x,y:g.p.y,walk:g.p.walk},cam:{...g.cam}};
+     const p=g.p;prevPose={gen:g.generation,time:g.time,p:{x:p.x,y:p.y,vx:p.vx,vy:p.vy,walk:p.walk,motion:p.motion&&{...p.motion}},cam:{...g.cam}};
      g.step(press);if(count===0)edgeQueue.clear();count++;acc-=STEP;
    }
    if(count===9)acc=Math.min(acc,STEP);
- }else acc=0;
+ }else{acc=0;prevPose=null;}
  const nearby=g.enemies.find(e=>BOSS[e.type]&&!e.dead&&Math.abs(e.x-g.p.x)<12);
  const wind=g.mode==='title'?.20:nearby?.84:Math.min(.5,Math.abs(g.p.vx)/15);
  const isEcho=g.mode==='play'&&g.abilities.echo&&keys.has('echo')&&!menuMode;
